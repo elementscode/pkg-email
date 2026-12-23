@@ -93,12 +93,13 @@ export function readToken(token: string | undefined | null): UnsubscribeScope | 
  * The address of the unsubscribe page for an address and a topic. A null
  * topic is all marketing mail. A mail program posts to the same address to
  * unsubscribe in one click. The link starts with the `baseUrl` option, or
- * with the app's own URL when none was passed.
+ * with the app's own URL when none was passed. The path of the page is the
+ * `unsubscribePath` option, or `path` followed by "/unsubscribe".
  *
  * @server
  */
 export function unsubscribeUrl(scope: UnsubscribeScope): string {
-  const { baseUrl, path } = emailOptions();
+  const { baseUrl, path, unsubscribePath } = emailOptions();
 
-  return `${baseUrl ?? getAppUrl()}${path}/unsubscribe/${signToken(scope)}`;
+  return `${baseUrl ?? getAppUrl()}${unsubscribePath ?? `${path}/unsubscribe`}/${signToken(scope)}`;
 }

@@ -97,4 +97,17 @@ test("token", () => {
 
     equal(unsubscribeUrl(scope), `https://app.example.com/mail/unsubscribe/${signToken(scope)}`);
   });
+
+  test("with an unsubscribePath, the unsubscribe link is the base URL, that path, and the token", () => {
+    configure({
+      signingSecret: "secret-one",
+      baseUrl: "https://app.example.com",
+      path: "/staff/mail",
+      unsubscribePath: "/mail/unsubscribe/",
+    });
+
+    const scope = { address: "ada@example.com", topic: "newsletter" };
+
+    equal(unsubscribeUrl(scope), `https://app.example.com/mail/unsubscribe/${signToken(scope)}`);
+  });
 });

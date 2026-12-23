@@ -172,6 +172,7 @@ mail: {
 | `signingSecret` | `string \| null` | `null` | The secret that signs unsubscribe links. Sending a marketing message without one throws `NoSigningSecretError`. |
 | `baseUrl` | `string \| null` | `null` | The app's public address with no path, such as `https://example.com`. Unsubscribe links start with it. `null` uses `getAppUrl()`. |
 | `path` | `string` | `"/email"` | The path the app routes the pages under. |
+| `unsubscribePath` | `string \| null` | `null` | The path the app routes the unsubscribe page at, with no token, such as `/email/unsubscribe`. An app passes it when its staff pages are under a path only signed in people can open. `null` is `path` followed by `/unsubscribe`. |
 | `brandName` | `string` | `""` | The name in the header and the footer of every message. |
 | `logoUrl` | `string \| null` | `null` | The address of a logo for the header. `null` shows the brand name as text. |
 | `logoWidth` | `number` | `140` | The width of the logo in pixels. |
@@ -298,18 +299,16 @@ issue it needs no check of its own for unsubscribes or bounces: `send` returns
 `SendOutcome.Unsubscribed` or `SendOutcome.Suppressed` for a reader who gets
 no mail.
 
-`@elements/password` sends its reset email today by calling Elements'
-`email()` with its own `reset-email` template, which is an `@email` template
-with its own `<html>`, `<body>` and footer. For the reset email to go through this package,
-`password` needs two changes: a `sendEmail` hook as above, and the content of
-its reset email as an HTML string with no `<html>` or `<body>`. The app then
-passes the same function:
+`@elements/password` has such a hook. With no `sendEmail` it sends its reset
+email by calling Elements' `email()` with its own `reset-email` template. For
+the reset email to go through this package, the app passes the same function:
 
 ```ts setup/packages.ts
 password.configure(config.password, { sendEmail: email.send });
 ```
 
-and `password` calls the hook with `kind: "transactional"` and an
+`password` then calls the hook with the content of its reset email as an HTML
+string with no `<html>` or `<body>`, `kind: "transactional"` and an
 `idempotencyKey` made from the id of the reset's row.
 
 To look at a message in a browser before any is sent, return `preview` from a
