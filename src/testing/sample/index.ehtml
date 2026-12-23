@@ -1,0 +1,20 @@
+import { Layout } from "../../emails/layout/template";
+import type { LayoutData } from "../../models";
+
+/**
+ * An email template as an app writes one, for the package's own tests: the
+ * layout around one paragraph. No export names this file.
+ *
+ * @email
+ */
+<html lang="en" (layout: LayoutData, name: string)>
+  <head>
+    <meta charset="utf-8" />
+    <title>Sample</title>
+  </head>
+  <body class="email sample">
+    <Layout data={layout}>
+      <p>Hello {name}</p>
+    </Layout>
+  </body>
+</html>

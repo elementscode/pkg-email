@@ -1,10 +1,10 @@
 import { ForbiddenError, Request, Response, test, equal } from "@elements/app";
 import { EmailOptions, configure } from "./configure";
-import { EmailAction, MessageKind, MessageStatus, OutgoingMessage } from "./models";
+import { EmailAction } from "./models";
 import loadMessages from "./pages/messages";
 import loadSuppressions from "./pages/suppressions";
 import { addSuppression, removeSuppression } from "./rpc";
-import { deliver, findMessage, isSuppressed, send, suppress } from "./services";
+import { isSuppressed, suppress } from "./services";
 
 /* Every address here is invented, and no mail server is called. */
 
@@ -124,34 +124,5 @@ test("async hooks", () => {
     equal(await forbidden(() => loadSuppressions(REQ, RES)), true);
     equal(await forbidden(() => addSuppression("dave@example.com")), true);
     equal(isSuppressed("dave@example.com"), false);
-  });
-
-  test("a transport that fails after a wait records the message as failed and throws again", async () => {
-    configure(OPTIONS, {
-      transport: async () => {
-        await Promise.resolve();
-
-        throw new Error("454 Throttling failure");
-      },
-    });
-
-    const fields: OutgoingMessage = {
-      to: "ada@example.com",
-      subject: "Reset your password",
-      html: "<p>Open the link.</p>",
-      text: "Open the link.",
-      kind: MessageKind.Transactional,
-      idempotencyKey: "async-hooks:1",
-    };
-
-    const result = send(fields);
-
-    equal(await thrown(() => deliver(result.message.id, fields.html, fields.text)), "454 Throttling failure");
-
-    const failed = findMessage(result.message.id);
-
-    equal(failed?.status, MessageStatus.Failed);
-    equal(failed?.error, "454 Throttling failure");
-    equal(failed?.sentAt, null);
   });
 });

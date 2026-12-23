@@ -10,7 +10,7 @@ import { test, equal, db } from "@elements/app";
 import { configure } from "./configure";
 import { handleEvent } from "./events";
 import { BounceEvent, MessageKind, MessageStatus } from "./models";
-import { MESSAGE_TAG } from "./render";
+import { MESSAGE_TAG } from "./outgoing";
 import { findMessageByKey, findSuppression } from "./services";
 
 const ADDRESS = "ada@rollbacktest.example";

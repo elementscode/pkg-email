@@ -21,12 +21,12 @@ import loadSuppressions from "./pages/suppressions";
 import { Suppressions as SuppressionsPage } from "./pages/suppressions/template";
 import loadUnsubscribe from "./pages/unsubscribe";
 import { Unsubscribe as UnsubscribePage } from "./pages/unsubscribe/template";
-import { MESSAGE_TAG, headersFor, preview, renderEmail } from "./render";
+import { MESSAGE_TAG, headersFor, layoutData, mailFor } from "./outgoing";
 import { addSuppression, removeSuppression, resubscribeWithToken, unsubscribeWithToken } from "./rpc";
 import {
   PAGE_SIZE,
-  deliver,
   findMessage,
+  findMessageByKey,
   findSuppression,
   isSubscribed,
   isSuppressed,
@@ -44,12 +44,14 @@ import {
   unsuppress,
 } from "./services";
 import { SnsMessage, forgetCertificates, stringToSign } from "./sns";
+import SampleEmail from "./testing/sample";
+import SampleSlotsEmail from "./testing/sample-slots";
 import { readToken, signToken } from "./token";
 import { EventKind, bounceKindOf, eventKindOf } from "./words";
 
-/* Every address, id and key here is invented. Amazon SES is never called:
-   a transport passed to configure() records each message it is given, the
-   way billing-stripe's tests pass a fetch that answers for Stripe. */
+/* Every address, id and key here is invented. No mail leaves the machine:
+   email.live is false in this package's config.jsoc, so Elements writes
+   each message to the log in place of sending it. */
 
 const ADA = "0193e4a0-0000-7000-8000-000000000001";
 
@@ -69,20 +71,51 @@ const OPTIONS: EmailOptions = {
   topics: { newsletter: "the newsletter" },
 };
 
-/* Sets the options and a transport that records, and returns what the
-   transport was given. */
-function setUp(opts: EmailOptions = {}, hooks: EmailHooks = {}): Email[] {
-  const sent: Email[] = [];
+/* The subject of each message Elements' email() was given since the last
+   setUp(). email() reads a body's HTML once, when it is called, so a body
+   that records the read says the message reached email(). */
+let sent: string[] = [];
+
+/* Sets the options, and returns the list of what email() was given. */
+function setUp(opts: EmailOptions = {}, hooks: EmailHooks = {}): string[] {
+  sent = [];
 
   configure({ ...OPTIONS, ...opts }, {
     authorize: () => true,
-    transport: (email) => {
-      sent.push(email);
-    },
     ...hooks,
   });
 
   return sent;
+}
+
+/* A body that records that email() read it. */
+function body(subject: string): OutgoingMessage["body"] {
+  return {
+    toHtml: () => {
+      sent.push(subject);
+
+      return "<p>body-marker-html</p>";
+    },
+    toText: () => "body-marker-text",
+  };
+}
+
+/* A body email() cannot read, as a mail server that refuses a message
+   makes email() throw. */
+function brokenBody(error: string): OutgoingMessage["body"] {
+  return {
+    toHtml: () => {
+      throw new Error(error);
+    },
+    toText: () => "",
+  };
+}
+
+/* The HTML of a body as a message carries it. Elements' Email renders a
+   template the way email() does, with no script and no data for the
+   browser, and sends nothing until its send() is called. */
+function mailHtml(template: OutgoingMessage["body"]): string {
+  return new Email({ to: "ada@example.com", subject: "Sample", body: template }).html;
 }
 
 let keys = 0;
@@ -91,11 +124,12 @@ let keys = 0;
 function message(fields: Partial<OutgoingMessage> = {}): OutgoingMessage {
   keys += 1;
 
+  const subject = fields.subject ?? "Reset your password";
+
   return {
     to: "ada@example.com",
-    subject: "Reset your password",
-    html: "<p>Open <a class=\"button\" href=\"https://app.example.com/reset/abc\">this link</a>.</p>",
-    text: "Open this link: https://app.example.com/reset/abc",
+    subject,
+    body: body(subject),
     kind: MessageKind.Transactional,
     idempotencyKey: `test:${keys}`,
     ...fields,
@@ -105,19 +139,15 @@ function message(fields: Partial<OutgoingMessage> = {}): OutgoingMessage {
 function newsletter(fields: Partial<OutgoingMessage> = {}): OutgoingMessage {
   return message({
     subject: "December news",
-    html: "<h1>December</h1><p>What changed this month.</p>",
-    text: "December\n\nWhat changed this month.",
     kind: MessageKind.Marketing,
     topic: "newsletter",
     ...fields,
   });
 }
 
-/* Sends a message and runs what its job runs, and returns the row. */
+/* Sends a message and returns its row. */
 function sendNow(fields: OutgoingMessage) {
-  const result = send(fields);
-
-  return deliver(result.message.id, fields.html, fields.text);
+  return send(fields).message;
 }
 
 async function errorOf(call: () => unknown): Promise<Error | null> {
@@ -274,27 +304,37 @@ test("email", () => {
   });
 
   test("send", () => {
-    test("a message is recorded as queued, with its address in lower case, and nothing is sent yet", () => {
+    test("a message is given to email() and recorded as sent, with its address in lower case", () => {
       const sent = setUp();
 
       const result = send(message({ to: " Ada@Example.com ", userId: ADA }));
 
-      equal(result.outcome, SendOutcome.Queued);
-      equal(result.message.status, MessageStatus.Queued);
+      equal(result.outcome, SendOutcome.Sent);
+      equal(result.message.status, MessageStatus.Sent);
       equal(result.message.address, "ada@example.com");
       equal(result.message.userId, ADA);
       equal(result.message.subject, "Reset your password");
       equal(result.message.kind, MessageKind.Transactional);
       equal(result.message.topic, null);
-      equal(result.message.sentAt, null);
+      equal(result.message.sentAt instanceof Date, true);
+      equal(result.message.error, null);
       equal(result.message.vendorId, null);
-      equal(sent.length, 0);
+      equal(sent, ["Reset your password"]);
+    });
+
+    test("an instance of an app's email template is the body of a message", () => {
+      setUp();
+
+      const template = new SampleEmail({ layout: layoutData(), name: "Ada" });
+      const result = send(message({ body: template }));
+
+      equal(result.outcome, SendOutcome.Sent);
     });
 
     test("the body of a message is not written to email.messages", () => {
       setUp();
 
-      const result = send(message({ html: "<p>body-marker-html</p>", text: "body-marker-text" }));
+      const result = send(message());
 
       const row = db.query<{ row: string }>`
         select to_jsonb(m)::text as row
@@ -306,17 +346,18 @@ test("email", () => {
       equal(row.includes("Reset your password"), true);
     });
 
-    test("a second send with the same idempotency key returns the first row and records nothing", () => {
-      setUp();
+    test("a second send with the same idempotency key returns the first row and sends nothing", () => {
+      const sent = setUp();
 
       const first = send(message({ idempotencyKey: "reset:1" }));
       const second = send(message({ idempotencyKey: "reset:1", subject: "Another subject" }));
 
-      equal(first.outcome, SendOutcome.Queued);
+      equal(first.outcome, SendOutcome.Sent);
       equal(second.outcome, SendOutcome.Duplicate);
       equal(second.message.id, first.message.id);
       equal(second.message.subject, "Reset your password");
       equal(listMessages().total, 1);
+      equal(sent, ["Reset your password"]);
     });
 
     test("a message to a suppressed address is recorded as suppressed and is never sent", () => {
@@ -330,9 +371,10 @@ test("email", () => {
       equal(result.outcome, SendOutcome.Suppressed);
       equal(result.message.status, MessageStatus.Suppressed);
       equal(result.message.suppressedAt instanceof Date, true);
+      equal(result.message.sentAt, null);
 
-      // Its job was not scheduled. Were one to run, it sends nothing.
-      equal(deliver(result.message.id, fields.html, fields.text).status, MessageStatus.Suppressed);
+      // A second send with its key is a duplicate, and sends nothing.
+      equal(send(fields).outcome, SendOutcome.Duplicate);
       equal(sent.length, 0);
     });
 
@@ -354,8 +396,8 @@ test("email", () => {
 
       unsubscribe({ address: "ada@example.com", topic: "newsletter" });
 
-      equal(send(newsletter({ topic: "product-updates" })).outcome, SendOutcome.Queued);
-      equal(send(newsletter({ topic: undefined })).outcome, SendOutcome.Queued);
+      equal(send(newsletter({ topic: "product-updates" })).outcome, SendOutcome.Sent);
+      equal(send(newsletter({ topic: undefined })).outcome, SendOutcome.Sent);
     });
 
     test("an address unsubscribed from all marketing mail gets no marketing message of any topic", () => {
@@ -374,8 +416,8 @@ test("email", () => {
       unsubscribe({ address: "ada@example.com", topic: null });
       unsubscribe({ address: "ada@example.com", topic: "newsletter" });
 
-      equal(send(message()).outcome, SendOutcome.Queued);
-      equal(send(message({ topic: "newsletter" })).outcome, SendOutcome.Queued);
+      equal(send(message()).outcome, SendOutcome.Sent);
+      equal(send(message({ topic: "newsletter" })).outcome, SendOutcome.Sent);
     });
 
     test("a suppressed address is refused before its subscriptions are read", () => {
@@ -387,28 +429,13 @@ test("email", () => {
       equal(send(newsletter()).outcome, SendOutcome.Suppressed);
     });
 
-    test("a package that does not import this one passes send as its hook and names the kind by its label", () => {
+    test("a message's kind is named by its label as well as by the enum", () => {
       setUp();
 
-      /* The message type a feature package declares for its own hook. */
-      interface FeatureMessage {
-        to: string;
-        subject: string;
-        html: string;
-        text: string;
-        kind: "transactional" | "marketing";
-        topic?: string;
-        userId?: string;
-        idempotencyKey: string;
-      }
-
-      const sendEmail: (message: FeatureMessage) => unknown = send;
-
-      sendEmail({
+      send({
         to: "ada@example.com",
         subject: "December news",
-        html: "<p>News</p>",
-        text: "News",
+        body: body("December news"),
         kind: "marketing",
         topic: "newsletter",
         idempotencyKey: "issue:12:ada",
@@ -437,37 +464,27 @@ test("email", () => {
     });
   });
 
-  test("deliver", () => {
-    test("a queued message is given to the transport inside the layout and recorded as sent", () => {
-      const sent = setUp();
+  test("what email() is given", () => {
+    test("a message goes to its address in lower case, from the name and address of the options", () => {
+      setUp({ replyTo: "help@example.com" });
 
-      const row = sendNow(message());
+      const fields = message({ to: " Ada@Example.com " });
+      const mail = mailFor("id", fields);
 
-      equal(row.status, MessageStatus.Sent);
-      equal(row.sentAt instanceof Date, true);
-      equal(row.error, null);
-      equal(sent.length, 1);
-
-      const email = sent[0];
-
-      equal(email.to, ["ada@example.com"]);
-      equal(email.from, "\"Example Co\" <hello@example.com>");
-      equal(email.subject, "Reset your password");
-      equal(email.html.includes("https://app.example.com/reset/abc"), true);
-      equal(email.html.includes("Example Co"), true);
-      equal(email.html.includes("1 Example Street"), true);
-      equal(email.html.includes("#0f766e"), true);
-      equal(email.html.includes("<script"), false);
-      equal(email.text, "Open this link: https://app.example.com/reset/abc\n\n-- \nExample Co\n1 Example Street\nSpringfield\n");
+      equal(mail.to, "ada@example.com");
+      equal(mail.from, "\"Example Co\" <hello@example.com>");
+      equal(mail.replyTo, "help@example.com");
+      equal(mail.subject, "Reset your password");
+      equal(mail.body, fields.body);
     });
 
     test("every message names its row and the configuration set in the Amazon SES headers", () => {
-      const sent = setUp();
+      setUp();
 
-      const row = sendNow(message());
+      const mail = mailFor("0193e4a0-0000-7000-8000-0000000000aa", message());
 
-      equal(sent[0].headers["X-SES-MESSAGE-TAGS"], `${MESSAGE_TAG}=${row.id}`);
-      equal(sent[0].headers["X-SES-CONFIGURATION-SET"], "example-events");
+      equal(mail.headers["X-SES-MESSAGE-TAGS"], `${MESSAGE_TAG}=0193e4a0-0000-7000-8000-0000000000aa`);
+      equal(mail.headers["X-SES-CONFIGURATION-SET"], "example-events");
     });
 
     test("with no configuration set, the header is left out", () => {
@@ -476,120 +493,109 @@ test("email", () => {
       equal("X-SES-CONFIGURATION-SET" in headersFor("id", null), false);
     });
 
-    test("a transactional message has no unsubscribe link and no List-Unsubscribe header", () => {
-      const sent = setUp();
+    test("a transactional message has no List-Unsubscribe header, and its layout has no unsubscribe link", () => {
+      setUp();
 
-      sendNow(message());
+      const mail = mailFor("id", message());
 
-      equal("List-Unsubscribe" in sent[0].headers, false);
-      equal("List-Unsubscribe-Post" in sent[0].headers, false);
-      equal(sent[0].html.includes("Unsubscribe"), false);
-      equal(sent[0].text.includes("Unsubscribe"), false);
+      equal("List-Unsubscribe" in mail.headers, false);
+      equal("List-Unsubscribe-Post" in mail.headers, false);
+      equal(layoutData(message()).unsubscribeUrl, null);
+      equal(layoutData().unsubscribeUrl, null);
     });
 
-    test("a marketing message has a signed unsubscribe link in its headers, its HTML and its text", () => {
-      const sent = setUp();
+    test("a marketing message has one signed unsubscribe link, in its headers and in its layout", () => {
+      setUp();
 
-      sendNow(newsletter());
-
+      const fields = newsletter();
+      const mail = mailFor("id", fields);
       const token = signToken({ address: "ada@example.com", topic: "newsletter" });
       const link = `https://app.example.com/email/unsubscribe/${token}`;
 
-      equal(sent[0].headers["List-Unsubscribe"], `<${link}>`);
-      equal(sent[0].headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
-      equal(sent[0].html.includes(`href='${link}'`), true);
-      equal(sent[0].text.endsWith(`Unsubscribe: ${link}\n`), true);
+      equal(mail.headers["List-Unsubscribe"], `<${link}>`);
+      equal(mail.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
+      equal(layoutData(fields).unsubscribeUrl, link);
       equal(readToken(token), { address: "ada@example.com", topic: "newsletter" });
+    });
+
+    test("with no from address, the message leaves from to the app's email config", () => {
+      setUp({ fromAddress: null });
+
+      equal(mailFor("id", message()).from, undefined);
+    });
+
+    test("layoutData is the brand, the logo, the accent color and the postal address of the options", () => {
+      setUp({ logoUrl: "https://cdn.example.com/logo.png", logoWidth: 120 });
+
+      equal(layoutData(), {
+        brandName: "Example Co",
+        logoUrl: "https://cdn.example.com/logo.png",
+        logoWidth: 120,
+        accentColor: "#0f766e",
+        postalAddress: "1 Example Street\nSpringfield",
+        unsubscribeUrl: null,
+      });
+    });
+  });
+
+  test("the layout", () => {
+    test("the layout puts the brand, the content, the postal address and the accent color in an app's email", () => {
+      setUp();
+
+      const html = mailHtml(new SampleEmail({ layout: layoutData(), name: "Ada" }));
+
+      equal(words(html).includes("Hello Ada"), true);
+      equal(html.includes("Example Co"), true);
+      equal(html.includes("1 Example Street"), true);
+      equal(html.includes("#0f766e"), true);
+      equal(html.includes("Unsubscribe"), false);
+      equal(html.includes("<script"), false);
     });
 
     test("the layout shows the logo with the brand's name as its alt text when a logo is set", () => {
       setUp({ logoUrl: "https://cdn.example.com/logo.png", logoWidth: 120 });
 
-      const html = renderEmail("id", message()).html;
+      const html = mailHtml(new SampleEmail({ layout: layoutData(), name: "Ada" }));
 
       equal(html.includes("src='https://cdn.example.com/logo.png'"), true);
       equal(html.includes("alt='Example Co'"), true);
       equal(html.includes("width='120'"), true);
     });
 
-    test("the sender's HTML is written into the layout as it is, and the subject is escaped", () => {
+    test("the layout of a marketing message has the unsubscribe link in its footer", () => {
       setUp();
 
-      const html = renderEmail("id", message({ subject: "Tom & <Jerry>", html: "<p>Hello <b>Ada</b></p>" })).html;
+      const layout = layoutData(newsletter());
+      const html = mailHtml(new SampleEmail({ layout, name: "Ada" }));
 
-      equal(html.includes("<p>Hello <b>Ada</b></p>"), true);
-      equal(html.includes("<title>Tom &amp; &lt;Jerry></title>"), true);
+      equal(html.includes(`href='${layout.unsubscribeUrl}'`), true);
     });
 
-    test("preview is the layout around a message, for a route to return, and records nothing", () => {
+    test("an app's header and footer take the place of the layout's, and the unsubscribe link stays", () => {
       setUp();
 
-      const page = preview(newsletter()).toHtml();
+      const layout = layoutData(newsletter());
+      const html = mailHtml(new SampleSlotsEmail({ layout }));
 
-      equal(page.includes("<h1>December</h1>"), true);
-      equal(page.includes("Example Co"), true);
-      equal(page.includes("/email/unsubscribe/"), true);
-      equal(listMessages().total, 0);
+      equal(html.includes("A header of the app"), true);
+      equal(html.includes("A footer of the app"), true);
+      equal(html.includes("The content"), true);
+      equal(html.includes("1 Example Street"), false);
+      equal(html.includes(`href='${layout.unsubscribeUrl}'`), true);
     });
+  });
 
-    test("with no from address, the message leaves from to the app's email config", () => {
-      setUp({ fromAddress: null });
+  test("a send that fails", () => {
 
-      equal(renderEmail("id", message()).from, "");
-    });
+    test("when email() throws, the message is recorded as failed with the error, and the error is thrown again", async () => {
+      setUp();
 
-    test("a message delivered twice is sent once", () => {
-      const sent = setUp();
-
-      const fields = message();
-      const result = send(fields);
-
-      deliver(result.message.id, fields.html, fields.text);
-
-      const again = deliver(result.message.id, fields.html, fields.text);
-
-      equal(again.status, MessageStatus.Sent);
-      equal(sent.length, 1);
-    });
-
-    test("an address suppressed between send and the job is not sent to", () => {
-      const sent = setUp();
-
-      const fields = message();
-      const result = send(fields);
-
-      suppress("ada@example.com");
-
-      equal(deliver(result.message.id, fields.html, fields.text).status, MessageStatus.Suppressed);
-      equal(sent.length, 0);
-    });
-
-    test("an address that unsubscribes between send and the job gets no marketing message", () => {
-      const sent = setUp();
-
-      const fields = newsletter();
-      const result = send(fields);
-
-      unsubscribe({ address: "ada@example.com", topic: "newsletter" });
-
-      equal(deliver(result.message.id, fields.html, fields.text).status, MessageStatus.Unsubscribed);
-      equal(sent.length, 0);
-    });
-
-    test("a transport that throws records the message as failed with the error and throws again", async () => {
-      setUp({}, {
-        transport: () => {
-          throw new Error("454 Throttling failure");
-        },
-      });
-
-      const fields = message();
-      const result = send(fields);
-      const error = await errorOf(() => deliver(result.message.id, fields.html, fields.text));
+      const fields = message({ body: brokenBody("454 Throttling failure") });
+      const error = await errorOf(() => send(fields));
 
       equal(error?.message, "454 Throttling failure");
 
-      const failed = findMessage(result.message.id);
+      const failed = findMessageByKey(fields.idempotencyKey);
 
       equal(failed?.status, MessageStatus.Failed);
       equal(failed?.error, "454 Throttling failure");
@@ -597,44 +603,37 @@ test("email", () => {
       equal(failed?.sentAt, null);
     });
 
-    test("a failed message that is tried again and accepted is sent, and its error is cleared", async () => {
-      setUp({}, {
-        transport: () => {
-          throw new Error("connection refused");
-        },
-      });
-
-      const fields = message();
-      const result = send(fields);
-
-      await errorOf(() => deliver(result.message.id, fields.html, fields.text));
-
+    test("a failed message that is sent again with its key and accepted is sent, and its error is cleared", async () => {
       const sent = setUp();
-      const row = deliver(result.message.id, fields.html, fields.text);
 
-      equal(row.status, MessageStatus.Sent);
-      equal(row.error, null);
-      equal(row.failedAt, null);
+      const fields = message({ body: brokenBody("connection refused") });
+
+      await errorOf(() => send(fields));
+
+      const again = send({ ...fields, body: body(fields.subject) });
+
+      equal(again.outcome, SendOutcome.Sent);
+      equal(again.message.status, MessageStatus.Sent);
+      equal(again.message.error, null);
+      equal(again.message.failedAt, null);
+      equal(listMessages().total, 1);
       equal(sent.length, 1);
     });
 
-    test("with no transport hook, the message is given to Elements and recorded as sent", () => {
-      // email.live is false in this package's config.jsoc, so Elements
-      // writes the message to the log in place of sending it.
-      configure({ ...OPTIONS });
+    test("a failed message is sent again to the address its row has, and not when the address was suppressed since", async () => {
+      const sent = setUp();
 
-      const row = sendNow(message());
+      const fields = message({ body: brokenBody("connection refused") });
 
-      equal(row.status, MessageStatus.Sent);
-      equal(row.sentAt instanceof Date, true);
-    });
+      await errorOf(() => send(fields));
 
-    test("an id no message has throws a not-found error", async () => {
-      setUp();
+      suppress("ada@example.com");
 
-      const error = await errorOf(() => deliver("0193e4a0-0000-7000-8000-00000000ffff", "", ""));
+      const again = send({ ...fields, to: "grace@example.com", body: body(fields.subject) });
 
-      equal(error instanceof NotFoundError, true);
+      equal(again.outcome, SendOutcome.Suppressed);
+      equal(again.message.address, "ada@example.com");
+      equal(sent.length, 0);
     });
   });
 
@@ -650,7 +649,7 @@ test("email", () => {
       equal(recordComplained(row.id)?.message.status, MessageStatus.Complained);
     });
 
-    test("a failure recorded for a queued message makes it failed", () => {
+    test("a failure recorded for a sent message makes it failed", () => {
       setUp();
 
       const result = send(message());
@@ -907,7 +906,7 @@ test("email", () => {
       equal(listMessages({ status: MessageStatus.Sent }).messages.some((each) => each.id === row.id), false);
     });
 
-    test("a rejected message is not sent again when its job runs a second time", async () => {
+    test("a rejected message is not sent again by a second send with its key", async () => {
       const sent = setUp();
 
       const fields = message();
@@ -919,11 +918,12 @@ test("email", () => {
         reject: { reason: "Bad content" },
       });
 
-      const again = deliver(row.id, fields.html, fields.text);
+      const again = send(fields);
 
       equal(sent.length, 1);
-      equal(again.status, MessageStatus.Failed);
-      equal(again.error, "Amazon SES rejected the message: Bad content");
+      equal(again.outcome, SendOutcome.Duplicate);
+      equal(again.message.status, MessageStatus.Failed);
+      equal(again.message.error, "Amazon SES rejected the message: Bad content");
     });
 
     test("a send, an open and a click record nothing", async () => {
@@ -1269,20 +1269,20 @@ test("email", () => {
       setUp();
 
       const first = sendNow(message({ to: "ada@example.com" }));
-      const second = send(message({ to: "bob@example.org" })).message;
+      const second = sendNow(message({ to: "bob@example.org" }));
 
       suppress("cy@example.org");
 
-      const third = send(message({ to: "cy@example.org" })).message;
+      const third = sendNow(message({ to: "cy@example.org" }));
 
       equal(listMessages().messages.map((each) => each.id), [third.id, second.id, first.id]);
       equal(listMessages().total, 3);
-      equal(listMessages({ status: MessageStatus.Sent }).messages.map((each) => each.id), [first.id]);
-      equal(listMessages({ status: MessageStatus.Queued }).messages.map((each) => each.id), [second.id]);
+      equal(listMessages({ status: MessageStatus.Sent }).messages.map((each) => each.id), [second.id, first.id]);
+      equal(listMessages({ status: MessageStatus.Queued }).total, 0);
       equal(listMessages({ status: MessageStatus.Suppressed }).messages.map((each) => each.id), [third.id]);
       equal(listMessages({ status: MessageStatus.Bounced }).total, 0);
       equal(listMessages({ address: "Example.ORG" }).total, 2);
-      equal(listMessages({ address: "example.org", status: MessageStatus.Queued }).total, 1);
+      equal(listMessages({ address: "example.org", status: MessageStatus.Sent }).total, 1);
     });
 
     test("the log is read fifty to a page, and a page past the end is the last page", () => {
@@ -1311,10 +1311,11 @@ test("email", () => {
       setUp({ path: "/mail" });
 
       sendNow(message({ to: "ada@example.com" }));
-      send(message({ to: "bob@example.org" }));
+      suppress("bob@example.org");
+      sendNow(message({ to: "bob@example.org" }));
 
       const all = loadMessages(request(), response());
-      const sentOnly = loadMessages(request({ query: { status: "sent", q: " ada " } }), response());
+      const sentOnly = loadMessages(request({ query: { status: "sent", q: " example " } }), response());
       const unknown = loadMessages(request({ query: { status: "nonsense", page: "x" } }), response());
 
       equal(all.title, "Messages");
@@ -1322,7 +1323,8 @@ test("email", () => {
       equal(all.total, 2);
       equal(all.status, "");
       equal(sentOnly.status, MessageStatus.Sent);
-      equal(sentOnly.address, "ada");
+      equal(sentOnly.address, "example");
+      equal(all.pageSize, PAGE_SIZE);
       equal(sentOnly.messages.map((each) => each.address), ["ada@example.com"]);
       equal(unknown.status, "");
       equal(unknown.total, 2);

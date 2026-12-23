@@ -1,0 +1,22 @@
+import { Layout } from "../../emails/layout/template";
+import type { LayoutData } from "../../models";
+
+/**
+ * An email template that fills the layout's header and footer slots, for
+ * the package's own tests. No export names this file.
+ *
+ * @email
+ */
+<html lang="en" (layout: LayoutData)>
+  <head>
+    <meta charset="utf-8" />
+    <title>Sample</title>
+  </head>
+  <body class="email sample-slots">
+    <Layout data={layout}>
+      <span slot="header">A header of the app</span>
+      <p>The content</p>
+      <p slot="footer">A footer of the app</p>
+    </Layout>
+  </body>
+</html>

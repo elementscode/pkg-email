@@ -1,7 +1,7 @@
 import { db } from "@elements/app";
 import { emailHooks } from "./configure";
 import { BounceKind, Message, SuppressionReason, normalizeAddress } from "./models";
-import { MESSAGE_TAG } from "./render";
+import { MESSAGE_TAG } from "./outgoing";
 import {
   findMessage,
   findMessageByVendorId,

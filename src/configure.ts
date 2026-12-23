@@ -1,4 +1,4 @@
-import { Email, ForbiddenError, ValidationError } from "@elements/app";
+import { ForbiddenError, ValidationError } from "@elements/app";
 import { BounceEvent, ComplaintEvent, EmailAction } from "./models";
 
 /**
@@ -51,7 +51,7 @@ export interface EmailOptions {
   /** The width of the logo in pixels. */
   logoWidth?: number;
 
-  /** The color of links, buttons and the header's rule: six hex digits after a #. */
+  /** The color of the rule under the layout's header: six hex digits after a #. */
   accentColor?: string;
 
   /** The company's postal address, shown in the footer of every message. */
@@ -82,12 +82,6 @@ export interface EmailHooks {
 
   /** A recipient marked a message as spam, for the first time the complaint is reported. */
   onComplained?: (event: ComplaintEvent) => unknown;
-
-  /**
-   * Sends one laid out message, in place of the `send()` of Elements'
-   * `Email`. A test passes one that records what it was given.
-   */
-  transport?: (email: Email) => unknown;
 
   /**
    * Fetches a URL at Amazon SNS and returns the body as text, in place of
@@ -187,40 +181,33 @@ export function emailHooks(): EmailHooks {
 }
 
 /**
- * Returns the value of a hook that may be async. A hook the app passes can
- * query the database, and the build then makes it async. The build awaits
- * this call, so the functions that call hooks are written like the rest of
- * the package, without `await`.
- *
- * @redirect to=settleAsync
- */
-export function settle<T>(value: T | Promise<T>): T {
-  return value as T;
-}
-
-export async function settleAsync<T>(value: T | Promise<T>): Promise<T> {
-  return await value;
-}
-
-/**
  * Throws unless the app's `authorize` hook returns `true` for the action.
  * A hook that returns `false` or nothing throws `ForbiddenError`. With no
  * hook, the `ForbiddenError` has a message that says to pass one. An error
  * the hook throws is thrown unchanged, so an `AuthError` still sends a
- * signed out person to sign in. The hook's answer is waited for, so a hook
- * that reads the user's roles from the database refuses before anything is
- * loaded or written.
+ * signed out person to sign in. A call of `authorize(action)` runs
+ * authorizeAsync, which the build awaits, so a hook that reads the user's
+ * roles from the database refuses before anything is loaded or written.
+ *
+ * @server
+ * @redirect to=authorizeAsync
+ */
+export function authorize(action: EmailAction): void {
+  throw new Error("@elements/email: authorize() is called through authorizeAsync().");
+}
+
+/**
+ * Waits for the app's `authorize` hook and throws unless it returned true.
  *
  * @server
  */
-export function authorize(action: EmailAction): void {
-  const hook = hooks.authorize;
-
-  if (!hook) {
+export async function authorizeAsync(action: EmailAction): Promise<void> {
+  // The one message kept says what an app with no hook has to do.
+  if (!hooks.authorize) {
     throw new ForbiddenError("@elements/email: pass an authorize function to email.configure() to allow access.");
   }
 
-  if (settle(hook(action)) !== true) {
+  if ((await hooks.authorize(action)) !== true) {
     throw new ForbiddenError();
   }
 }

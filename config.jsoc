@@ -26,6 +26,7 @@
         browser: "./src/models.ts",
         default: "./src/models.ts",
       },
+      "./emails/*/template": "./src/emails/*/template.ehtml",
       "./pages/*": "./src/pages/*/index.ts",
       "./pages/*/template": "./src/pages/*/template.ehtml",
       "./router": "./src/router.ts",

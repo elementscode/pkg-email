@@ -1,38 +1,44 @@
 # @elements/email
 
-Every email an Elements app sends goes through this package. A feature
-package (password resets, receipts, a newsletter) writes the content of its
-own email and calls `send`. This package puts the content inside the app's one
-layout, records the message, sends it in a job, and records what Amazon SES
-reports about it afterwards: delivered, bounced or marked as spam. The package
-keeps a suppression list of addresses that no mail is sent to, and a record of
-who has unsubscribed from which marketing mail.
+This package adds four things to the email an Elements app sends: a layout
+template that every email of the app puts its content in, a suppression list
+of addresses that no mail is sent to, a record of who has unsubscribed from
+which marketing mail, and a webhook that records what Amazon SES reports about
+each message: delivered, bounced or marked as spam. The app writes each email
+as an Elements email template and sends it with this package's `send`, which
+checks the suppression list and the unsubscribes and then calls Elements'
+`email()`.
 
 ## What Elements Provides and What This Package Adds
 
 Elements sends mail itself. The package calls Elements for each of these and
 has no mail transport of its own:
 
-- `email()` and the `Email` class in `@elements/app` send one message over
-  SMTP, with any headers the caller gives. `elements man deploy/email`
-  connects the app to Amazon SES over SMTP, so a message this package sends
-  goes to Amazon SES with the SMTP settings of the app's `email` config. The
-  package makes no HTTP call to Amazon SES and holds no AWS key.
+- `email()` in `@elements/app` sends one message over SMTP, with any headers
+  the caller gives. `elements man deploy/email` connects the app to Amazon SES
+  over SMTP, so a message this package sends goes to Amazon SES with the SMTP
+  settings of the app's `email` config. The package makes no HTTP call to
+  Amazon SES and holds no AWS key.
 - With the app's `email.live` false, Elements writes each message to the
-  server log in place of sending it. A message sent in a job is written to the
-  job log: `elements logs -service job`. The package calls `email()` the same
-  way for either value and records the message as `sent`.
-- An `.ehtml` template with the `@email` build tag is an email template. The
-  build puts its CSS in one `<style>` tag and makes its links absolute. The
-  package's layout is such a template.
-- `@elements/ui/email` is the baseline stylesheet for email. The layout
-  imports it.
-- A `Job` runs in a worker with retries. `send` schedules one for each message.
+  server log in place of sending it. The package calls `email()` the same way
+  for either value and records the message as `sent`.
+- An `.ehtml` template with the `@email` build tag on its `<html>` is an
+  email template. The build puts its CSS in one `<style>` tag and makes its
+  links absolute. The app writes these templates. The package's layout is a
+  named template that an app's email template uses inside its `<body>`.
+- `@elements/ui/email` is the baseline stylesheet for email. The app's email
+  template imports it, as a scaffolded app's `app/shared/styles/email.css`
+  does. The layout's stylesheet imports nothing.
 
-The package adds what Elements does not have: the record of each message, the
-idempotency key, the suppression list, unsubscribes with signed links and the
-`List-Unsubscribe` headers, the webhook that reads Amazon's delivery, bounce
-and complaint notifications, the one layout, and three pages.
+The package adds what Elements does not have: the idempotency key, the
+suppression list, unsubscribes with signed links and the `List-Unsubscribe`
+headers, the webhook that reads Amazon's delivery, bounce and complaint
+notifications, the layout, and three pages.
+
+The package also keeps a row for each message in `email.messages`, because a
+bounce or a complaint is recorded against the message it is about. Elements
+will record every `email()` itself, and this log and its page will move into
+Elements then. Nothing new is built on `email.messages`.
 
 ## Tables
 
@@ -47,19 +53,18 @@ The tables are in the `email` Postgres schema. One migration in
 
 The body of a message is not stored in these tables. `email.messages` keeps
 the address, the subject and the times, so the log holds no private content
-and stays small. The body is in the job's row in `elements.jobs` until the job
-has run. Elements deletes a completed job's row after 24 hours and a failed
-job's row after 30 days (`elements man jobs`, "Retention").
+and stays small.
 
-`createdAt` of a message is the time it was queued. Each other time is null
-until the message reaches that state. `status` is not written: Postgres
-computes it from the times, so the two cannot disagree. A message has the
-first state in this list that it has a time for: `complained`, `bounced`,
+`createdAt` of a message is the time `send` was called for it. Each other time
+is null until the message reaches that state. `status` is not written:
+Postgres computes it from the times, so the two cannot disagree. A message has
+the first state in this list that it has a time for: `complained`, `bounced`,
 `delivered`, `failed`, `sent`, `suppressed`, `unsubscribed`, and `queued` when
-it has none. `failed` is before `sent` because Amazon SES
-can accept a message and reject it afterwards. That message has a `sentAt` and
-a `failedAt`, its state is `failed`, and `error` holds the reason Amazon SES
-gave. The job does not send it again.
+it has none. `send` writes one of the times in the transaction that inserts
+the row, so no committed row is `queued`. `failed` is before `sent` because
+Amazon SES can accept a message and reject it afterwards. That message has a
+`sentAt` and a `failedAt`, its state is `failed`, and `error` holds the reason
+Amazon SES gave. A second `send` with its key does not send it again.
 
 Every address is stored trimmed and in lower case, and check constraints
 refuse any other form. A topic is lower case letters, digits and dashes, such
@@ -94,7 +99,7 @@ Each Postgres enum has a TypeScript enum with the same labels, exported from
 | `email.suppressionReason` | `SuppressionReason` | `bounce`, `complaint`, `manual` |
 | `email.subscriptionStatus` | `SubscriptionStatus` | `subscribed`, `unsubscribed` |
 
-`SendOutcome` (`queued`, `duplicate`, `suppressed`, `unsubscribed`) is what
+`SendOutcome` (`sent`, `duplicate`, `suppressed`, `unsubscribed`) is what
 `send` returns and is not stored. `EmailAction` (`ReadLog`,
 `ManageSuppressions`) is what the `authorize` hook is given.
 
@@ -109,8 +114,8 @@ link and is not sent to an address that has unsubscribed.
 ## Configure
 
 Call `configure` once, in the app's `setup/packages.ts`. The web server, each
-job worker and each test worker run that file, so the job that sends a message
-has the same options as the request that queued it.
+job worker and each test worker run that file, so a job that sends a message
+has the same options as a request that sends one.
 
 ```ts setup/packages.ts
 import config from "#config";
@@ -176,11 +181,11 @@ mail: {
 | `baseUrl` | `string \| null` | `null` | The app's public address with no path, such as `https://example.com`. Unsubscribe links start with it. `null` uses `getAppUrl()`. |
 | `path` | `string` | `"/email"` | The path the app routes the pages under. |
 | `unsubscribePath` | `string \| null` | `null` | The path the app routes the unsubscribe page at, with no token, such as `/email/unsubscribe`. An app passes it when its staff pages are under a path only signed in people can open. `null` is `path` followed by `/unsubscribe`. |
-| `brandName` | `string` | `""` | The name in the header and the footer of every message. |
-| `logoUrl` | `string \| null` | `null` | The address of a logo for the header. `null` shows the brand name as text. |
+| `brandName` | `string` | `""` | The name in the header and the footer of the layout. |
+| `logoUrl` | `string \| null` | `null` | The address of a logo for the layout's header. `null` shows the brand name as text. |
 | `logoWidth` | `number` | `140` | The width of the logo in pixels. |
-| `accentColor` | `string` | `"#2563eb"` | The color of links, buttons and the header's rule: six hex digits after a `#`. Any other form throws. |
-| `postalAddress` | `string \| null` | `null` | The company's postal address, shown in the footer of every message. |
+| `accentColor` | `string` | `"#2563eb"` | The color of the rule under the layout's header: six hex digits after a `#`. Any other form throws. |
+| `postalAddress` | `string \| null` | `null` | The company's postal address, shown in the footer of the layout. |
 | `topics` | `Record<string, string>` | `{}` | The name the unsubscribe page shows for each topic key. A topic with no name is shown by its key. |
 
 An option left as `""` is the same as one left out.
@@ -200,7 +205,6 @@ anywhere.
 | `authorize` | `(action: EmailAction) => boolean \| Promise<boolean>` | Before a staff page loads and before a function that changes the suppression list runs. It must return `true` to allow the action. A hook that returns `false` or nothing, a hook that throws, and no hook all refuse. The package throws `ForbiddenError` with no message for a hook that returns `false` or nothing. With no hook, the `ForbiddenError` has a message that says to pass an `authorize` function. An error the hook throws is thrown unchanged. |
 | `onBounced` | `(event: BounceEvent) => unknown` | The first time a bounce of a message is reported. `event` has `address`, `kind`, `message` (null for a message this database does not hold) and `suppressed`. |
 | `onComplained` | `(event: ComplaintEvent) => unknown` | The first time a recipient marks a message as spam. `event` has `address` and `message`. |
-| `transport` | `(email: Email) => unknown` | In place of sending. A test passes one that records what it was given. |
 | `fetch` | `(url: string) => Promise<string>` | In place of the global `fetch` for Amazon's signing certificate and the address that confirms a subscription. A test passes one. |
 
 `onBounced` and `onComplained` run inside the `db.tx()` that records the
@@ -217,17 +221,22 @@ token in the link is the permission.
 
 ## Sending
 
-```ts
-import { MessageKind, SendOutcome, send } from "@elements/email";
+`send` takes the place of Elements' `email()` in the app's code. Its `body` is
+an instance of one of the app's email templates, the same value `email()`
+takes.
 
-const result = send({
-  to: user.email,
-  subject: "Reset your password",
-  html: `<p>Hello ${escapeHtml(user.name)},</p><p><a class="button" href="${url}">Choose a new password</a></p>`,
-  text: `Hello ${user.name},\n\nChoose a new password: ${url}`,
-  kind: MessageKind.Transactional,
-  userId: user.id,
-  idempotencyKey: `reset:${reset.id}`,
+```ts
+import * as email from "@elements/email";
+import { SendOutcome } from "@elements/email";
+import ReceiptEmail from "#app/emails/receipt";
+
+const result = email.send({
+  to: order.email,
+  subject: "Your receipt",
+  body: new ReceiptEmail({ layout: email.layoutData(), receipt }),
+  kind: "transactional",
+  userId: order.userId,
+  idempotencyKey: `receipt:${order.id}`,
 });
 
 if (result.outcome === SendOutcome.Suppressed) {
@@ -239,8 +248,7 @@ if (result.outcome === SendOutcome.Suppressed) {
 |---|---|---|
 | `to` | `string` | One address with no name. Send once for each person, so each has a row. |
 | `subject` | `string` | One line. |
-| `html` | `string` | The content, with no `<html>` or `<body>`. It is written into the layout as it is, so the sender escapes any text a person typed. Links are absolute. A link with the class `button` is drawn as a button in the accent color. |
-| `text` | `string` | The same content as plain text. |
+| `body` | `EmailBody` | An instance of an email template of the app. `send` passes it to `email()` unchanged. |
 | `kind` | `MessageKind`, or `"transactional"` or `"marketing"` | Why the message is sent. |
 | `topic` | `string`, optional | A key the sender defines, in lower case letters, digits and dashes, such as `newsletter`. A person can unsubscribe from one topic. |
 | `userId` | `string`, optional | The id of the app's user. |
@@ -250,21 +258,26 @@ if (result.outcome === SendOutcome.Suppressed) {
 
 | `outcome` | What happened |
 |---|---|
-| `SendOutcome.Queued` | The message is recorded and a `SendEmailJob` is scheduled. |
-| `SendOutcome.Duplicate` | A message with the same key was recorded before. `message` is that row. No job is scheduled. |
-| `SendOutcome.Suppressed` | The address is on the suppression list. The message is recorded as `suppressed`. No job is scheduled and Amazon SES is not called. |
-| `SendOutcome.Unsubscribed` | A marketing message to an address that has unsubscribed from its topic or from all marketing mail. The message is recorded as `unsubscribed`. No job is scheduled and Amazon SES is not called. |
+| `SendOutcome.Sent` | `email()` was called with the message and returned. The message is recorded as `sent`. |
+| `SendOutcome.Duplicate` | A message with the same key was recorded before. `message` is that row. `email()` is not called. |
+| `SendOutcome.Suppressed` | The address is on the suppression list. The message is recorded as `suppressed`. `email()` is not called. |
+| `SendOutcome.Unsubscribed` | A marketing message to an address that has unsubscribed from its topic or from all marketing mail. The message is recorded as `unsubscribed`. `email()` is not called. |
 
-`send` does not wait on the mail server. The job calls `deliver` in a worker.
-`deliver` reads the suppression list and the subscriptions again, gives the
-message to Elements, and records it as `sent`. When the mail server refuses the message or cannot be
-reached, the message is recorded as `failed` with the error's text and the job
-is tried again, up to eight times, with a longer wait each time. `deliver`
-locks the message's row in one transaction from the read to the write of how
-the send went, so two runs of one job send the message once.
+When `email()` throws, because the mail server refuses the message or cannot
+be reached, `send` records the message as `failed` with the error's text and
+throws the error again. A second `send` with the same key then tries again:
+the one row whose key is sent twice is a `failed` row that the mail server
+never accepted. `send` locks the message's row in one transaction from the
+insert to the write of how the send went, so two calls with one key call
+`email()` once.
 
-Called inside a `db.tx()`, `send` writes the row and the job in that
-transaction, so the message is sent only when the transaction commits.
+`send` calls `email()` before it returns, and `email()` gives the message to
+the mail server when it is called (`elements man email`). A message sent
+inside a `db.tx()` that rolls back afterwards has gone out. To send only
+after a transaction commits, schedule a job inside the transaction and call
+`send` in the job's `run()`, as `elements man email` shows for a send that
+waits for a commit. The job's retries call `send` with the same
+`idempotencyKey`.
 
 Every message has two Amazon SES headers: `X-SES-MESSAGE-TAGS` with the id of
 its row, and `X-SES-CONFIGURATION-SET` when `configurationSet` is set. A
@@ -274,80 +287,110 @@ program shows its own unsubscribe button.
 
 ## Sending From a Feature Package
 
-A feature package does not import this package. It declares a hook, and the
-app passes `send` to it. The feature package's five lines:
+A feature package does not import this package and sends no mail. It exports
+the content of each of its emails as a named template with no `<html>`, such
+as `IssueBody`, and a function that returns the data of that template. It
+reports that an email is due through a hook, such as `onIssueReady(issue,
+reader)`. The app writes the email template, which puts the feature package's
+body inside this package's layout, and the app's hook sends the email. The
+example is for an invented package, `@elements/newsletter`:
 
-```ts
-// In the feature package's hooks interface.
-sendEmail?: (message: EmailMessage) => unknown;
+```ehtml app/emails/issue/index.ehtml
+import "./style.css";
+import type { LayoutData } from "@elements/email/models";
+import { Layout } from "@elements/email/emails/layout/template";
+import type { IssueData } from "@elements/newsletter/models";
+import { IssueBody } from "@elements/newsletter/emails/issue/template";
 
-// Where the feature package sends.
-await newsletterHooks().sendEmail?.({
-  to: reader.email, subject: issue.subject, html: issue.html, text: issue.text,
-  kind: "marketing", topic: "newsletter", idempotencyKey: `issue:${issue.id}:${reader.id}`,
-});
+/** @email */
+<html lang="en" (
+  layout: LayoutData,
+  issue: IssueData,
+)>
+  <head>
+    <title>{issue.subject}</title>
+  </head>
+  <body class="email issue">
+    <Layout data={layout}>
+      <IssueBody data={issue} />
+    </Layout>
+  </body>
+</html>
 ```
 
-`EmailMessage` is an interface the feature package declares itself, with the
-fields of the table in "Sending" and `kind: "transactional" | "marketing"`.
-`send` takes the kind as that string, so the feature package needs no enum
-from this package.
-
-The app connects the two in `setup/packages.ts`:
+```css app/emails/issue/style.css
+@import "#app/shared/styles/email.css";
+```
 
 ```ts setup/packages.ts
 import * as email from "@elements/email";
 import * as newsletter from "@elements/newsletter";
+import IssueEmail from "#app/emails/issue";
 
 email.configure(config.mail, { authorize: authorizeEmail });
-newsletter.configure(config.newsletter, { sendEmail: email.send });
+
+newsletter.configure(config.newsletter, {
+  onIssueReady: (issue, reader) => {
+    const message = { to: reader.email, kind: "marketing", topic: "newsletter" } as const;
+
+    email.send({
+      ...message,
+      subject: issue.subject,
+      body: new IssueEmail({ layout: email.layoutData(message), issue }),
+      idempotencyKey: `issue:${issue.id}:${reader.id}`,
+    });
+  },
+});
 ```
 
-The newsletter package keeps its own list of readers. Before it sends an
-issue it needs no check of its own for unsubscribes or bounces: `send` returns
-`SendOutcome.Unsubscribed` or `SendOutcome.Suppressed` for a reader who gets
-no mail.
+`layoutData` is given the message's address, kind and topic, and the layout
+of a marketing message then has the message's unsubscribe link. `send` puts
+the same link in the `List-Unsubscribe` header. `layoutData()` with no
+argument is the layout of a transactional message, which has no unsubscribe
+link.
 
-`@elements/password` has such a hook. With no `sendEmail` it sends its reset
-email by calling Elements' `email()` with its own `reset-email` template. For
-the reset email to go through this package, the app passes the same function:
+A package that keeps its own list of readers needs no check of its own for
+unsubscribes or bounces: `send` returns `SendOutcome.Unsubscribed` or
+`SendOutcome.Suppressed` for a reader who gets no mail.
 
-```ts setup/packages.ts
-password.configure(config.password, { sendEmail: email.send });
-```
-
-`password` then calls the hook with the content of its reset email as an HTML
-string with no `<html>` or `<body>`, `kind: "transactional"` and an
-`idempotencyKey` made from the id of the reset's row.
-
-To look at a message in a browser before any is sent, return `preview` from a
-route on a local machine:
+To look at an email in a browser before any is sent, return the template from
+a route on a local machine, as `elements man email` shows under "Previewing
+an Email in the Browser":
 
 ```ts index.ts
 if (!isDeployMachine()) {
-  app.route("/dev/emails/news", () => email.preview({
-    to: "ada@example.com",
-    subject: "December news",
-    html: "<h1>December</h1><p>What changed this month.</p>",
-    kind: "marketing",
-    topic: "newsletter",
-  }));
+  app.route("/dev/emails/issue", () => new IssueEmail({ layout: email.layoutData(), issue: sampleIssue }));
 }
 ```
 
-## The Layout
+## The Layout Template
 
-Every message is rendered by one template, `src/emails/layout/index.ehtml`,
-with the `@email` build tag. It shows the logo or the brand name over a rule in
-the accent color, the sender's content, and a footer with the brand name, the
-postal address and, for a marketing message, the unsubscribe link. The text
-part ends with the same footer under a `-- ` line.
+`@elements/email/emails/layout/template` exports `<Layout>`, a named template
+with no `<html>`. An app's email template puts it inside `<body class="email">`
+and passes it `data`, which is what `layoutData()` returns: the brand name,
+the logo, the accent color and the postal address from the options, and the
+unsubscribe link of a marketing message.
+
+| Slot | What the layout shows when the slot is empty |
+|---|---|
+| `header` | The logo, or the brand name as text when `logoUrl` is null, over a rule in the accent color. |
+| default | The content of the message. An app puts a feature package's body template here, or its own markup. |
+| `footer` | The brand name and the postal address. |
+
+The unsubscribe link of a marketing message is drawn under the `footer` slot,
+so an app that fills the slot keeps the link.
 
 The layout is one column 560 pixels wide at most, with one table for the
 header. Its CSS uses fixed pixel and hex values and no media query. Each text
 color is set together with the background it is read on, so a mail program
 that changes colors for its dark mode changes both. The logo has a width and
 the brand name as its alt text, so the header reads the same with images off.
+
+The layout takes no HTML string, and Elements makes the text part of each
+message from the template's HTML. The color of links and buttons in the
+content is set by the app's email stylesheet. `accentColor` colors only the
+header's rule, because a named template adds no rule to the `<style>` of the
+email it is used in.
 
 ## The Webhook
 
@@ -468,12 +511,8 @@ marked `@rpc`.
 | Function | What it does |
 |---|---|
 | `configure(opts?, hooks?): void` | Sets the options and hooks. |
-| `send(message): SendResult` | Records a message and schedules its job. |
-| `deliver(messageId, html, text): Message` | Sends a recorded message. The job calls it. |
-| `preview(message)` | The layout around a message, as a template a route returns. |
-| `renderEmail(messageId, message): Email` | The laid out message as an Elements `Email`, not sent. |
-| `layoutBody(subject, html, text, link?)` | The layout around content, as the `body` of Elements' `email()`. |
-| `headersFor(messageId, link): Record<string, string>` | The headers a message is sent with. |
+| `send(message): SendResult` | Checks the suppression list and the unsubscribes, calls Elements' `email()`, and records the message. |
+| `layoutData(message?): LayoutData` | What the layout template is passed as `data`. With a marketing message's `to`, `kind` and `topic`, it has the message's unsubscribe link. |
 | `findMessage(id)`, `findMessageByKey(idempotencyKey)` | One message, or null. |
 | `listMessages(filter?): MessagePage` | One page of the log, with the count of all that match. |
 | `isSuppressed(address): boolean`, `findSuppression(address)` | Whether an address is on the suppression list, and its row. |
@@ -540,12 +579,15 @@ step.
 
 ## Tests
 
-`elements test` runs the tests. No test calls Amazon. A `transport` hook
-records each message in place of sending it, and a key pair made in the test
-stands in for Amazon's SNS signing certificate.
+`elements test` runs the tests. No test calls Amazon. `email.live` is false in
+the package's own `config.jsoc`, so Elements writes each message to the log in
+place of sending it, and a key pair made in the test stands in for Amazon's
+SNS signing certificate. `src/testing/` holds two email templates the tests
+send. No export names them.
 
-- `src/test.ts`: `send` and each outcome, the idempotency key, `deliver` and
-  each state, the headers, the layout, each Amazon SES event, the webhook, the
+- `src/test.ts`: `send` and each outcome, the idempotency key, a send that
+  fails and is tried again, the headers, the layout and its slots, each
+  Amazon SES event, the webhook, the
   suppression list, subscriptions, the message log, each page's `load` and
   template, and each `EmailAction`.
 - `src/sns.test.ts`: the text Amazon signs, a valid signature for

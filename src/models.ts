@@ -1,5 +1,6 @@
 /* The enums and the rows of the email package. Browser code imports this
    file too, so nothing in it reads the database or a secret. */
+import type { EmailBody } from "@elements/app";
 
 /** What a person can do in the email pages. The app's authorize hook is given one. */
 export enum EmailAction {
@@ -53,8 +54,8 @@ export enum SubscriptionStatus {
 
 /** What `send` did with a message. */
 export enum SendOutcome {
-  /** The message is recorded and a job will send it. */
-  Queued = "queued",
+  /** The message was given to Elements' `email()` and is recorded as sent. */
+  Sent = "sent",
 
   /** A message with the same idempotency key was recorded before. Nothing was sent now. */
   Duplicate = "duplicate",
@@ -69,25 +70,20 @@ export enum SendOutcome {
 /** The name of Amazon SES in a message's vendor column. */
 export const VENDOR = "ses";
 
-/** A message a feature package or the app asks to send. */
+/** A message the app asks to send. */
 export interface OutgoingMessage {
   /** One address. A message to several people is one send each. */
   to: string;
   subject: string;
 
   /**
-   * The content of the message as HTML, with no <html> or <body>. The
-   * package puts it inside the app's one layout. Links in it are absolute.
+   * The body of the message: an instance of one of the app's email
+   * templates, such as `new ReceiptEmail({ ... })`. It is the `body` of
+   * Elements' `email()`.
    */
-  html: string;
+  body: EmailBody;
 
-  /** The same content as plain text. */
-  text: string;
-
-  /**
-   * A MessageKind, or its label as a plain string, so a package that does
-   * not import this one writes "transactional" or "marketing".
-   */
+  /** A MessageKind, or its label as a plain string: "transactional" or "marketing". */
   kind: MessageKind | `${MessageKind}`;
 
   /** A short key the sender defines, such as "newsletter". A person can unsubscribe from one topic. */
@@ -128,6 +124,33 @@ export interface Message {
 export interface SendResult {
   outcome: SendOutcome;
   message: Message;
+}
+
+/** The fields of a message that decide its unsubscribe link. */
+export type LinkScope = Pick<OutgoingMessage, "to" | "kind" | "topic">;
+
+/**
+ * What the layout template shows around a message's content. `layoutData`
+ * returns it from the options the app passed to `configure`.
+ */
+export interface LayoutData {
+  /** The name in the header and the footer. "" shows none. */
+  brandName: string;
+
+  /** The address of a logo image for the header. null shows the brand name as text. */
+  logoUrl: string | null;
+
+  /** The width of the logo in pixels. */
+  logoWidth: number;
+
+  /** The color of the header's rule: six hex digits after a #. */
+  accentColor: string;
+
+  /** The company's postal address, shown in the footer. */
+  postalAddress: string | null;
+
+  /** The unsubscribe link of a marketing message, or null for a transactional message. */
+  unsubscribeUrl: string | null;
 }
 
 /** A row of email.suppressions. */

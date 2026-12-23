@@ -1,8 +1,7 @@
-import { Email, NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
-import { emailHooks, settle } from "./configure";
-import { SendEmailJob } from "./jobs/send-email";
+import { NotFoundError, Sql, ValidationError, db, email, sql } from "@elements/app";
 import {
   BounceKind,
+  LinkScope,
   Message,
   MessageFilter,
   MessageKind,
@@ -21,7 +20,7 @@ import {
   VENDOR,
   normalizeAddress,
 } from "./models";
-import { renderEmail } from "./render";
+import { mailFor } from "./outgoing";
 
 /* The columns of each table that its model holds, in one place so every
    query of a table returns the same row. */
@@ -428,7 +427,7 @@ function validate(message: OutgoingMessage): void {
 }
 
 /* Why a message is not sent to its address now, or null when it is. */
-function refusal(message: Pick<OutgoingMessage, "to" | "kind" | "topic">): SendOutcome | null {
+function refusal(message: LinkScope): SendOutcome | null {
   if (isSuppressed(message.to)) {
     return SendOutcome.Suppressed;
   }
@@ -441,69 +440,143 @@ function refusal(message: Pick<OutgoingMessage, "to" | "kind" | "topic">): SendO
 }
 
 /**
- * Records a message and schedules the job that sends it, and returns what
- * was done with the message's row. Nothing here waits on the mail service.
+ * Sends one message with Elements' `email()`, unless the address may not
+ * be sent to, and returns what was done with the message's row.
+ *
+ *   email.send({
+ *     to: order.email,
+ *     subject: "Your receipt",
+ *     body: new ReceiptEmail({ layout: email.layoutData(), receipt }),
+ *     kind: "transactional",
+ *     idempotencyKey: `receipt:${order.id}`,
+ *   });
  *
  * - A message whose idempotency key was recorded before returns that row
- *   with `SendOutcome.Duplicate`, and nothing is sent.
+ *   with `SendOutcome.Duplicate`, and nothing is sent. The one exception is
+ *   a message whose send failed before the mail service accepted it: a
+ *   second `send` with its key tries again.
  * - A message to an address on the suppression list is recorded as
- *   suppressed and returns `SendOutcome.Suppressed`. No job is scheduled.
+ *   suppressed and returns `SendOutcome.Suppressed`.
  * - A marketing message to an address that has unsubscribed from its topic
  *   or from all marketing mail is recorded as unsubscribed and returns
- *   `SendOutcome.Unsubscribed`. No job is scheduled.
- * - Any other message is recorded as queued, with `SendOutcome.Queued`.
+ *   `SendOutcome.Unsubscribed`.
+ * - Any other message is given to `email()` with the headers of
+ *   `headersFor`, and recorded as sent, with `SendOutcome.Sent`.
+ * - When `email()` throws, the message is recorded as failed with the
+ *   error's text, and the error is thrown again.
  *
- * Called inside a `db.tx()`, the row and the job are part of that
- * transaction, so a message is sent only when the transaction commits. The
- * body is given to the job and is not written to email.messages.
+ * The message's row is locked from the insert to the write of how the send
+ * went, so two calls with one key send once. `email()` sends when it is
+ * called, as `elements man email` says, so a message sent inside a
+ * `db.tx()` that later rolls back has gone out. The body is not written to
+ * email.messages.
  *
  * @server
  */
 export function send(message: OutgoingMessage): SendResult {
   validate(message);
 
-  return db.tx(() => {
-    const row = db.query<Message>`
-      insert into email.messages (
-        address,
-        userId,
-        subject,
-        kind,
-        topic,
-        idempotencyKey
-      ) values (
-        ${normalizeAddress(message.to)},
-        ${message.userId ?? null},
-        ${message.subject.trim()},
-        ${message.kind}::email.messageKind,
-        ${message.topic ?? null},
-        ${message.idempotencyKey}
-      )
-      on conflict (idempotencyKey) do nothing
-      returning ${MESSAGE}
-    `.first();
+  const sending = db.tx(() => sendLocked(message));
 
-    if (!row) {
-      return {
-        outcome: SendOutcome.Duplicate,
-        message: findMessageByKey(message.idempotencyKey) as Message,
-      };
-    }
+  // The failure is thrown after the transaction commits, so the row keeps
+  // the record of it.
+  if (sending.failure !== null) {
+    throw sending.failure;
+  }
 
-    const refused = refusal(message);
+  return sending.result;
+}
 
-    if (refused !== null) {
-      return { outcome: refused, message: markRefused(row.id, refused) };
-    }
+/* What `sendLocked` did: the outcome with the message's row, and the error
+   `email()` threw or null. */
+interface Sending {
+  result: SendResult;
+  failure: unknown;
+}
 
-    new SendEmailJob({
-      messageId: row.id,
-      html: message.html,
-      text: message.text,
-    }).schedule({ idempotencyKey: `@elements/email:${row.id}` });
+/* The row of a message and whether this call may send it. A new key
+   inserts the row. A key recorded before returns its row, locked, and that
+   row is sent again only when its send failed before the mail service
+   accepted it. One that was accepted and then rejected has a sentAt. */
+function claim(message: OutgoingMessage): { row: Message; mine: boolean } {
+  const inserted = db.query<Message>`
+    insert into email.messages (
+      address,
+      userId,
+      subject,
+      kind,
+      topic,
+      idempotencyKey
+    ) values (
+      ${normalizeAddress(message.to)},
+      ${message.userId ?? null},
+      ${message.subject.trim()},
+      ${message.kind}::email.messageKind,
+      ${message.topic ?? null},
+      ${message.idempotencyKey}
+    )
+    on conflict (idempotencyKey) do nothing
+    returning ${MESSAGE}
+  `.first();
 
-    return { outcome: SendOutcome.Queued, message: row };
-  });
+  if (inserted) {
+    return { row: inserted, mine: true };
+  }
+
+  const before = db.query<Message>`
+    select ${MESSAGE}
+    from email.messages
+    where idempotencyKey = ${message.idempotencyKey}
+    for update
+  `.firstOrThrow("message not found");
+
+  return { row: before, mine: before.status === MessageStatus.Failed && before.sentAt === null };
+}
+
+/* Sends one message while its row is locked. `send` calls it in a
+   transaction. */
+function sendLocked(message: OutgoingMessage): Sending {
+  const { row, mine } = claim(message);
+
+  if (!mine) {
+    return { result: { outcome: SendOutcome.Duplicate, message: row }, failure: null };
+  }
+
+  // The row says who the message is to, so a failed message that is tried
+  // again is checked and sent as it was recorded.
+  const recorded: OutgoingMessage = {
+    ...message,
+    to: row.address,
+    subject: row.subject,
+    kind: row.kind,
+    topic: row.topic ?? undefined,
+  };
+
+  const refused = refusal(recorded);
+
+  if (refused !== null) {
+    return { result: { outcome: refused, message: markRefused(row.id, refused) }, failure: null };
+  }
+
+  try {
+    email(mailFor(row.id, recorded));
+  } catch (error) {
+    const failed = recordFailure(row.id, (error as Error).message);
+
+    return { result: { outcome: SendOutcome.Sent, message: failed ?? row }, failure: error };
+  }
+
+  const sent = db.query<Message>`
+    update email.messages
+    set
+      sentAt = now(),
+      failedAt = null,
+      error = null
+    where id = ${row.id}
+    returning ${MESSAGE}
+  `.firstOrThrow("message not found");
+
+  return { result: { outcome: SendOutcome.Sent, message: sent }, failure: null };
 }
 
 function markRefused(id: string, outcome: SendOutcome): Message {
@@ -522,121 +595,6 @@ function markRefused(id: string, outcome: SendOutcome): Message {
     where id = ${id}
     returning ${MESSAGE}
   `.firstOrThrow("message not found");
-}
-
-/* Hands a laid out message to the transport: the app's `transport` hook
-   when one was passed, else Elements' `send()`. Elements sends the message
-   over SMTP, or writes it to the server log when the app's `email.live` is
-   false. The hook is waited for, so a transport that fails after a wait is
-   recorded as a failure. */
-function transmit(email: Email): void {
-  const hook = emailHooks().transport;
-
-  if (hook) {
-    settle(hook(email));
-
-    return;
-  }
-
-  email.send();
-}
-
-/**
- * Sends a recorded message, and records how it went. The job that `send`
- * schedules calls it in a worker.
- *
- * - A message that is not queued or failed was dealt with before, and its
- *   row is returned with nothing sent, so a job that runs twice sends once.
- *   So is a message the mail service accepted and then rejected.
- * - The message's row is locked from the read to the write of how the send
- *   went, in one transaction. A second run of the job that starts while
- *   the first is sending waits for the lock, then reads the row as sent
- *   and sends nothing.
- * - The suppression list and the subscriptions are read again, because a
- *   bounce or an unsubscribe can arrive between `send` and the job.
- * - A message Elements' `send()` returns for is recorded as sent. The
- *   package does not ask whether Elements sent it over SMTP or wrote it to
- *   the server log.
- * - A transport that throws records the message as failed with the error's
- *   text, and the error is thrown again so the job is tried again.
- *
- * @server
- */
-export function deliver(messageId: string, html: string, text: string): Message {
-  const outcome = db.tx(() => deliverLocked(messageId, html, text));
-
-  // The failure is thrown after the transaction commits, so the row keeps
-  // the record of it.
-  if (outcome.failure !== null) {
-    throw outcome.failure;
-  }
-
-  return outcome.message;
-}
-
-/* What `deliverLocked` did: the message's row, and the error the transport
-   threw or null. */
-interface Delivery {
-  message: Message;
-  failure: unknown;
-}
-
-/* Sends one message while its row is locked. `deliver` calls it in a
-   transaction. */
-function deliverLocked(messageId: string, html: string, text: string): Delivery {
-  const row = db.query<Message>`
-    select ${MESSAGE}
-    from email.messages
-    where id = ${messageId}
-    for update
-  `.first();
-
-  if (!row) {
-    throw new NotFoundError(`@elements/email: no message has the id ${messageId}.`);
-  }
-
-  // A failed message is sent again only when the mail service never
-  // accepted it. One that was accepted and then rejected has a sentAt.
-  if ((row.status !== MessageStatus.Queued && row.status !== MessageStatus.Failed) || row.sentAt !== null) {
-    return { message: row, failure: null };
-  }
-
-  const message: OutgoingMessage = {
-    to: row.address,
-    subject: row.subject,
-    html,
-    text,
-    kind: row.kind,
-    topic: row.topic ?? undefined,
-    userId: row.userId ?? undefined,
-    idempotencyKey: row.idempotencyKey,
-  };
-
-  const refused = refusal(message);
-
-  if (refused !== null) {
-    return { message: markRefused(row.id, refused), failure: null };
-  }
-
-  try {
-    transmit(renderEmail(row.id, message));
-  } catch (error) {
-    const failed = recordFailure(row.id, (error as Error).message);
-
-    return { message: failed ?? row, failure: error };
-  }
-
-  const sent = db.query<Message>`
-    update email.messages
-    set
-      sentAt = now(),
-      failedAt = null,
-      error = null
-    where id = ${row.id}
-    returning ${MESSAGE}
-  `.firstOrThrow("message not found");
-
-  return { message: sent, failure: null };
 }
 
 /**
