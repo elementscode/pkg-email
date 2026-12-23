@@ -25,6 +25,10 @@ function blankState(): State {
 }
 
 function leave(data: UnsubscribeData, state: State, all: boolean): void {
+  if (state.busy !== "") {
+    return;
+  }
+
   state.busy = all ? "all" : "topic";
   state.error = "";
 
@@ -41,6 +45,10 @@ function leave(data: UnsubscribeData, state: State, all: boolean): void {
 }
 
 function rejoin(data: UnsubscribeData, state: State): void {
+  if (state.busy !== "") {
+    return;
+  }
+
   state.busy = "resubscribe";
   state.error = "";
 

@@ -86,6 +86,10 @@ function startRemove(form: RemoveForm, suppression: Suppression): void {
 }
 
 function remove(data: SuppressionsData, form: RemoveForm): void {
+  if (form.saving) {
+    return;
+  }
+
   form.saving = true;
   form.error = "";
 
@@ -115,6 +119,10 @@ function startAdd(form: AddForm): void {
 /* Adds an address, then opens the first page of the list, which the server
    reads again: a new address is at its top, and the count is the server's. */
 function add(data: SuppressionsData, form: AddForm): void {
+  if (form.saving) {
+    return;
+  }
+
   form.saving = true;
   form.error = "";
 
