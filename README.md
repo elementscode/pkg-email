@@ -9,7 +9,307 @@ as an Elements email template and sends it with this package's `send`, which
 checks the suppression list and the unsubscribes and then calls Elements'
 `email()`.
 
-## What Elements Provides and What This Package Adds
+## Integration
+
+The examples are copied from the reference app `apps/services`, except where
+a line says otherwise. `apps/services` also installs `@elements/auth` and
+`@elements/auth-password`, whose reset email is the example of sending.
+
+### Install
+
+```bash Terminal
+elements install @elements/email
+```
+
+### Config
+
+The package reads one section of the app's `config.jsoc`. The section is
+named `mail`, because Elements reads its SMTP settings from the `email`
+section.
+
+```jsoc config.jsoc
+mail: {
+  path: "/b/email",
+  unsubscribePath: "/email/unsubscribe",
+  baseUrl: env("APP_URL", "http://localhost:4100"),
+  signingSecret: env("EMAIL_SIGNING_SECRET", ""),
+  configurationSet: env("SES_CONFIGURATION_SET", ""),
+  snsTopicArn: env("SES_SNS_TOPIC_ARN", ""),
+  fromAddress: "accounts@services.test",
+  fromName: "Services",
+  brandName: "Services",
+  accentColor: "#017976",
+  postalAddress: "100 Main Street, Portland, OR 97205",
+},
+```
+
+`signingSecret` signs unsubscribe links and needs a value in every
+environment, development included: `configure` throws `NoSigningSecretError`
+without one. Set `EMAIL_SIGNING_SECRET` in `config/env/development.env` to any
+value, and in `config/env/production.env` to a long random value that you
+generate and keep.
+
+`configurationSet` and `snsTopicArn` work in development with no value. With
+the app's `email.live` false, Elements writes each message to the server log
+and Amazon SES is not called. In production, `SES_CONFIGURATION_SET` is the
+name of the Amazon SES configuration set and `SES_SNS_TOPIC_ARN` is the ARN
+of the Amazon SNS topic, both from the AWS console. "Amazon SES" on this page
+has the steps. `baseUrl` is the start of every unsubscribe link: set
+`APP_URL` in production to the public address of the app.
+
+`path` is the path the two staff pages are routed under. `unsubscribePath` is
+the path of the unsubscribe page, which `apps/services` routes outside `/b`,
+because a person opens it without signing in.
+
+### Setup
+
+The call goes in `setup/packages.ts`, which the web server, the job worker
+and tests all run.
+
+```ts setup/packages.ts
+import config from "#config";
+import * as email from "@elements/email";
+import { authorizeEmail } from "#app/shared/guard";
+
+email.configure(config.mail, {
+  authorize: authorizeEmail,
+});
+```
+
+### Routes
+
+The package has three pages and one router. The messages page and the
+suppressions page are for staff. Each is a page of the app, which holds
+`<html>` and the app's layout. This is the messages page of `apps/services`,
+which names the page "Email Log" in its menu and sets `title` to match.
+`shellFor`, `Shell`, `SiteLayout` and the favicon are files of that app. The
+suppressions page is written the same way with `pages/suppressions`,
+`SuppressionsData` and `<Suppressions {data} />`.
+
+```ts app/pages/email/messages/index.ts
+import { Request, Response } from "@elements/app";
+import load from "@elements/email/pages/messages";
+import { shellFor } from "#app/shared/shell";
+import html from "./template";
+
+export default function route(req: Request, res: Response) {
+  return new html({
+    shell: shellFor(req),
+    data: { ...load(req, res), title: "Email Log" },
+  });
+}
+```
+
+```ehtml app/pages/email/messages/template.ehtml
+import "./style.css";
+import favicon from "#app/shared/assets/favicons/favicon.svg";
+import type { MessagesData } from "@elements/email/pages/messages";
+import { Messages } from "@elements/email/pages/messages/template";
+import { Shell } from "#app/shared/site";
+import { SiteLayout } from "#app/shared/templates/site-layout";
+
+<html lang="en" class="page-email-messages" (
+  shell: Shell = { sidebarOpen: true, userName: "" },
+  data: MessagesData,
+)>
+  <head>
+    <title>{data.title}</title>
+    <link rel="icon" type="image/svg+xml" href={favicon} />
+  </head>
+  <body>
+    <SiteLayout {shell} active="email-log">
+      <Messages {data} />
+    </SiteLayout>
+  </body>
+</html>
+```
+
+The unsubscribe page is open to anyone who has a link, in the layout of the
+public site. `currentViewer`, `Viewer`, `NOBODY` and `PublicLayout` are files
+of `apps/services`.
+
+```ts app/pages/email/unsubscribe/index.ts
+import { Request, Response } from "@elements/app";
+import load from "@elements/email/pages/unsubscribe";
+import { currentViewer } from "#app/shared/viewer";
+import html from "./template";
+
+/*
+ * The page an unsubscribe link opens. It needs no signed-in user: the signed
+ * token in the link is the permission. A GET shows the address and a
+ * button, and a POST from a mail program unsubscribes the address.
+ */
+export default function route(req: Request, res: Response) {
+  return new html({
+    viewer: currentViewer(),
+    data: load(req, res),
+  });
+}
+```
+
+```ehtml app/pages/email/unsubscribe/template.ehtml
+import "./style.css";
+import favicon from "#app/shared/assets/favicons/favicon.svg";
+import type { UnsubscribeData } from "@elements/email/pages/unsubscribe";
+import { Unsubscribe } from "@elements/email/pages/unsubscribe/template";
+import { PublicLayout } from "#app/shared/templates/public-layout";
+import { NOBODY, Viewer } from "#app/shared/viewer";
+
+<html lang="en" class="page-email-unsubscribe" (
+  viewer: Viewer = NOBODY,
+  data: UnsubscribeData,
+)>
+  <head>
+    <title>{data.title} | Services</title>
+    <link rel="icon" type="image/svg+xml" href={favicon} />
+  </head>
+  <body>
+    <PublicLayout {viewer}>
+      <div class="page-shell">
+        <Unsubscribe {data} />
+      </div>
+    </PublicLayout>
+  </body>
+</html>
+```
+
+The routes go in `index.ts`. The router has the webhook that Amazon SNS posts
+to, at `/email/hooks/sns`. The app's middleware lets `/email/hooks/sns` and
+every path under `/email/unsubscribe/` through without a session.
+
+```ts index.ts
+import { router as emailRouter } from "@elements/email/router";
+import emailMessages from "#app/pages/email/messages";
+import emailSuppressions from "#app/pages/email/suppressions";
+import emailUnsubscribe from "#app/pages/email/unsubscribe";
+
+app.route("/email/unsubscribe/:token", emailUnsubscribe);
+app.route("/email/hooks/*", emailRouter);
+app.route("/b/email/messages", emailMessages);
+app.route("/b/email/suppressions", emailSuppressions);
+```
+
+### Menu
+
+The menu entries, in the form of the menu list in
+`app/shared/templates/site-layout/index.ehtml`. The unsubscribe page has no
+menu entry.
+
+```ts app/shared/templates/site-layout/index.ehtml
+{ page: "email-log", label: "Email Log", href: "/b/email/messages", icon: "mail", audience: "owner" },
+{ page: "suppressions", label: "Suppressed Addresses", href: "/b/email/suppressions", icon: "at-sign", audience: "owner" },
+```
+
+### Hooks
+
+`authorize` decides who may read the log and change the suppression list. The
+package allows an action only when the hook returns `true`. The app keeps one
+list of roles for each action and checks it with `requireRoles` of
+`@elements/auth`, which throws when nobody is signed in or a role is missing.
+`OWNER` is `["staff", "owner"]`.
+
+```ts app/shared/guard.ts
+import * as auth from "@elements/auth";
+import { EmailAction } from "@elements/email/models";
+import { OWNER } from "./access";
+
+const EMAIL: Record<EmailAction, string[]> = {
+  [EmailAction.ReadLog]: OWNER,
+  [EmailAction.ManageSuppressions]: OWNER,
+};
+
+/** @server */
+export function authorizeEmail(action: EmailAction): boolean {
+  auth.requireRoles(EMAIL[action]);
+
+  return true;
+}
+```
+
+Another package sends no mail itself. It reports that an email is due through
+a hook, and the app's hook sends the app's own `@email` template with `send`.
+`apps/services` sends the reset email of `@elements/auth-password` from that
+package's `onResetRequested` hook. The template puts the package's
+`<ResetBody>` inside this package's `<Layout>`:
+
+```ehtml app/emails/reset/index.ehtml
+import "./style.css";
+import type { ResetEmailData } from "@elements/auth-password/models";
+import { ResetBody } from "@elements/auth-password/emails/reset/template";
+import type { LayoutData } from "@elements/email/models";
+import { Layout } from "@elements/email/emails/layout/template";
+
+/**
+ * The email with a link to choose a new password: the password package's
+ * body inside the email package's layout. setup/packages.ts sends it from
+ * the onResetRequested hook.
+ *
+ * @email
+ */
+<html lang="en" (
+  layout: LayoutData,
+  data: ResetEmailData,
+)>
+  <head>
+    <title>{data.subject}</title>
+  </head>
+  <body class="email reset">
+    <Layout data={layout}>
+      <ResetBody {data} />
+    </Layout>
+  </body>
+</html>
+```
+
+```css app/emails/reset/style.css
+@import "#app/shared/styles/email.css";
+```
+
+```ts setup/packages.ts
+import * as authPassword from "@elements/auth-password";
+import type { AuthPasswordOptions } from "@elements/auth-password";
+import { MessageKind } from "@elements/email/models";
+import ResetEmail from "#app/emails/reset";
+
+authPassword.configure(config.authPassword as AuthPasswordOptions, {
+  onResetRequested: (data) => {
+    email.send({
+      to: data.to,
+      subject: data.subject,
+      body: new ResetEmail({ layout: email.layoutData(), data }),
+      kind: MessageKind.Transactional,
+      userId: data.userId,
+      idempotencyKey: `password-reset:${data.resetId}`,
+    });
+  },
+});
+```
+
+`onBounced` is called the first time a bounce of a message is reported, and
+`onComplained` the first time a recipient marks a message as spam. The
+package adds the address to the suppression list itself, so an app passes
+these hooks only to keep its own record of the event, such as a line in its
+log. No reference app passes them. This
+example is compiled and run by the package's test `src/readme.test.ts`, which
+passes a hook that allows every action where the app passes `authorizeEmail`:
+
+```ts setup/packages.ts
+email.configure(config.mail, {
+  authorize: authorizeEmail,
+
+  onBounced: (event) => {
+    if (event.suppressed) {
+      console.log(`${event.address} bounced, and no more mail is sent to it`);
+    }
+  },
+
+  onComplained: (event) => {
+    console.log(`${event.address} marked a message as spam`);
+  },
+});
+```
+
+## Overview
 
 Elements sends mail itself. The package calls Elements for each of these and
 has no mail transport of its own:
@@ -73,11 +373,11 @@ as `newsletter`, and a check constraint refuses any other form.
 `vendor` is `ses` and `vendorId` is the id Amazon SES gave the message. Both
 are null until the first notification about the message arrives, because
 Elements' `email()` does not return the id the SMTP server answers with. Each
-message is matched to its notifications by a message tag instead (see "The
-Webhook").
+message is matched to its notifications by a message tag instead (see
+"Webhooks").
 
 `email.messages.userId` is the id of the app's user, such as
-`identity.users.id`. The app fills the column. The column has no foreign key,
+`auth.users.id`. The app fills the column. The column has no foreign key,
 because the users table belongs to another package.
 
 Removing a suppression deletes its row, and mail is sent to the address
@@ -111,64 +411,15 @@ link and is not sent to an address that has unsubscribed.
 
 `sent` means Elements' `email()` returned for the message with no error.
 
-## Configure
+## Configuration
 
 Call `configure` once, in the app's `setup/packages.ts`. The web server, each
 job worker and each test worker run that file, so a job that sends a message
-has the same options as a request that sends one.
-
-```ts setup/packages.ts
-import config from "#config";
-import { AuthError, session } from "@elements/app";
-import * as email from "@elements/email";
-import { EmailAction } from "@elements/email";
-import { requireAdmin } from "#app/shared/guard";
-
-email.configure(config.mail, {
-  authorize: (action) => {
-    if (!session.isLoggedIn()) {
-      throw new AuthError();
-    }
-
-    switch (action) {
-      case EmailAction.ReadLog:
-        // Every signed in person may read the log.
-        break;
-
-      case EmailAction.ManageSuppressions:
-        requireAdmin();
-        break;
-    }
-
-    // Only true allows the action.
-    return true;
-  },
-  onBounced: (event) => {
-    // event.address, event.kind, event.message, event.suppressed
-  },
-  onComplained: (event) => {
-    // event.address, event.message
-  },
-});
-```
+has the same options as a request that sends one. "Integration" at the top of
+this page has the call and the section of `config.jsoc`.
 
 The options are a section of the app's `config.jsoc`. The section is not named
 `email`, because that name is the block Elements reads its SMTP settings from.
-
-```jsoc config.jsoc
-mail: {
-  fromAddress: "hello@example.com",
-  fromName: "Example Co",
-  configurationSet: env("SES_CONFIGURATION_SET", ""),
-  snsTopicArn: env("SES_SNS_TOPIC_ARN", ""),
-  signingSecret: env("EMAIL_SIGNING_SECRET", ""),
-  path: "/email",
-  brandName: "Example Co",
-  accentColor: "#2563eb",
-  postalAddress: "1 Example Street, Springfield",
-  topics: { newsletter: "the newsletter" },
-},
-```
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
@@ -211,6 +462,10 @@ anywhere.
 event. A hook that throws rolls back the record and the suppression, the
 webhook answers 500, and Amazon SNS sends the notification again.
 
+## Permissions
+
+The `authorize` hook is given one member of `EmailAction`.
+
 | `EmailAction` | Guards |
 |---|---|
 | `ReadLog` | The `load` of the messages page and of the suppressions page. |
@@ -219,30 +474,42 @@ webhook answers 500, and Amazon SNS sends the notification again.
 The unsubscribe page and its two functions call no `authorize`. The signed
 token in the link is the permission.
 
+## API
+
+Exported from `@elements/email`. Each has the `@server` build tag unless it is
+marked `@rpc`.
+
+| Function | What it does |
+|---|---|
+| `configure(opts?, hooks?): void` | Sets the options and hooks. |
+| `send(message): SendResult` | Checks the suppression list and the unsubscribes, calls Elements' `email()`, and records the message. |
+| `layoutData(message?): LayoutData` | What the layout template is passed as `data`. With a marketing message's `to`, `kind` and `topic`, it has the message's unsubscribe link. |
+| `findMessage(id)`, `findMessageByKey(idempotencyKey)` | One message, or null. |
+| `listMessages(filter?): MessagePage` | One page of the log, with the count of all that match. |
+| `isSuppressed(address): boolean`, `findSuppression(address)` | Whether an address is on the suppression list, and its row. |
+| `suppress(address, reason?, messageId?)` | Adds an address. Returns the row and whether it was added now. |
+| `unsuppress(id): Suppression` | Removes a suppression by deleting its row, and returns the row. |
+| `listSuppressions(filter?): SuppressionPage` | One page of the list, the latest first, with the count of all that match. The filter has `address` and `page`. |
+| `isSubscribed(address, topic?): boolean` | Whether marketing mail of the topic may be sent to the address. |
+| `unsubscribe({ address, topic }): Subscription` | Unsubscribes from a topic, or from all marketing mail with a null topic. |
+| `resubscribe({ address, topic }): Subscription` | Subscribes again. With a topic, the answer for all marketing mail is set to subscribed too. |
+| `signToken(scope)`, `readToken(token)`, `unsubscribeUrl(scope)` | The token of an unsubscribe link, the address and topic of a token (null when it is not valid), and the link. |
+| `receiveNotification(body): WebhookOutcome` | What the webhook route calls with the request's bytes. |
+| `verifySnsMessage(message): boolean` | Whether Amazon SNS signed a message for the configured topic. |
+| `handleEvent(event): void` | Records one verified Amazon SES event. |
+| `addSuppression(address): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. |
+| `removeSuppression(id): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. |
+| `unsubscribeWithToken(token, all?): Subscription` | `@rpc`. The token is the permission. |
+| `resubscribeWithToken(token): Subscription` | `@rpc`. The token is the permission. |
+
 ## Sending
 
 `send` takes the place of Elements' `email()` in the app's code. Its `body` is
 an instance of one of the app's email templates, the same value `email()`
 takes.
 
-```ts
-import * as email from "@elements/email";
-import { SendOutcome } from "@elements/email";
-import ReceiptEmail from "#app/emails/receipt";
-
-const result = email.send({
-  to: order.email,
-  subject: "Your receipt",
-  body: new ReceiptEmail({ layout: email.layoutData(), receipt }),
-  kind: "transactional",
-  userId: order.userId,
-  idempotencyKey: `receipt:${order.id}`,
-});
-
-if (result.outcome === SendOutcome.Suppressed) {
-  // No mail is sent to this address.
-}
-```
+"Integration" at the top of this page has a call of `send` with each field,
+and "Emails" below has a marketing message.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -285,62 +552,54 @@ marketing message also has `List-Unsubscribe` with its signed link and
 `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), so a mail
 program shows its own unsubscribe button.
 
-## Sending From a Feature Package
+## Emails
 
 A feature package does not import this package and sends no mail. It exports
 the content of each of its emails as a named template with no `<html>`, such
-as `IssueBody`, and a function that returns the data of that template. It
-reports that an email is due through a hook, such as `onIssueReady(issue,
-reader)`. The app writes the email template, which puts the feature package's
-body inside this package's layout, and the app's hook sends the email. The
-example is for an invented package, `@elements/newsletter`:
+as `ResetBody` of `@elements/auth-password`, and the type of that template's
+data. It reports that an email is due through a hook, such as
+`onResetRequested(data)`. The app writes the email template, which puts the feature package's
+body inside this package's layout, and the app's hook sends the email.
+"Integration" at the top of this page has the template and the hook that
+`apps/services` writes for the reset email of `@elements/auth-password`,
+which is a transactional message.
 
-```ehtml app/emails/issue/index.ehtml
-import "./style.css";
-import type { LayoutData } from "@elements/email/models";
-import { Layout } from "@elements/email/emails/layout/template";
-import type { IssueData } from "@elements/newsletter/models";
-import { IssueBody } from "@elements/newsletter/emails/issue/template";
+A marketing message names its kind and its topic. No reference app sends one.
+This example is compiled and run by the package's test `src/readme.test.ts`.
+`NewsletterEmail` is an email template of the app with the attributes
+`layout` and `name`, and `Reader` and `Issue` are types of the app.
 
-/** @email */
-<html lang="en" (
-  layout: LayoutData,
-  issue: IssueData,
-)>
-  <head>
-    <title>{issue.subject}</title>
-  </head>
-  <body class="email issue">
-    <Layout data={layout}>
-      <IssueBody data={issue} />
-    </Layout>
-  </body>
-</html>
-```
-
-```css app/emails/issue/style.css
-@import "#app/shared/styles/email.css";
-```
-
-```ts setup/packages.ts
+```ts app/shared/newsletter.ts
 import * as email from "@elements/email";
-import * as newsletter from "@elements/newsletter";
-import IssueEmail from "#app/emails/issue";
+import { MessageKind } from "@elements/email/models";
+import NewsletterEmail from "#app/emails/newsletter";
 
-email.configure(config.mail, { authorize: authorizeEmail });
+interface Reader {
+  id: string;
+  email: string;
+  name: string;
+}
 
-newsletter.configure(config.newsletter, {
-  onIssueReady: (issue, reader) => {
-    const message = { to: reader.email, kind: "marketing", topic: "newsletter" } as const;
+interface Issue {
+  id: string;
+  subject: string;
+}
 
-    email.send({
-      ...message,
-      subject: issue.subject,
-      body: new IssueEmail({ layout: email.layoutData(message), issue }),
-      idempotencyKey: `issue:${issue.id}:${reader.id}`,
-    });
-  },
-});
+function sendIssue(issue: Issue, reader: Reader) {
+  const message = {
+    to: reader.email,
+    kind: MessageKind.Marketing,
+    topic: "newsletter",
+  };
+
+  return email.send({
+    ...message,
+    subject: issue.subject,
+    body: new NewsletterEmail({ layout: email.layoutData(message), name: reader.name }),
+    userId: reader.id,
+    idempotencyKey: `issue:${issue.id}:${reader.id}`,
+  });
+}
 ```
 
 `layoutData` is given the message's address, kind and topic, and the layout
@@ -355,15 +614,40 @@ unsubscribes or bounces: `send` returns `SendOutcome.Unsubscribed` or
 
 To look at an email in a browser before any is sent, return the template from
 a route on a local machine, as `elements man email` shows under "Previewing
-an Email in the Browser":
+an Email in the Browser". This is the preview of the reset email in
+`apps/services`:
 
-```ts index.ts
-if (!isDeployMachine()) {
-  app.route("/dev/emails/issue", () => new IssueEmail({ layout: email.layoutData(), issue: sampleIssue }));
+```ts app/dev/emails.ts
+import { Request } from "@elements/app";
+import * as email from "@elements/email";
+import ResetEmail from "#app/emails/reset";
+
+export function reset(req: Request) {
+  return new ResetEmail({
+    layout: email.layoutData(),
+    data: {
+      to: "ada@example.com",
+      name: "Ada Example",
+      subject: "Reset your password",
+      url: "/account/reset/sample",
+      minutes: 60,
+      userId: "0195f3a0-0000-7000-8000-000000000002",
+      resetId: "0195f3a0-0000-7000-8000-000000000003",
+    },
+  });
 }
 ```
 
-## The Layout Template
+```ts index.ts
+import { App, isDeployMachine } from "@elements/app";
+import * as emails from "#app/dev/emails";
+
+if (!isDeployMachine()) {
+  app.route("/dev/emails/reset", emails.reset);
+}
+```
+
+## Layout
 
 `@elements/email/emails/layout/template` exports `<Layout>`, a named template
 with no `<html>`. An app's email template puts it inside `<body class="email">`
@@ -392,10 +676,11 @@ content is set by the app's email stylesheet. `accentColor` colors only the
 header's rule, because a named template adds no rule to the `<style>` of the
 email it is used in.
 
-## The Webhook
+## Webhooks
 
 `@elements/email/router` has one route, `POST /sns`, which Amazon SNS posts
-to. The app mounts the router under its `path`:
+to. The app mounts the router at a path a request can reach without a
+session:
 
 ```ts index.ts
 import { router as emailRouter } from "@elements/email/router";
@@ -465,73 +750,10 @@ link's topic: a mail program posts to the link when its own unsubscribe button
 is pressed. After either, the page says what was done and has a Subscribe
 again button. A link whose token is not valid is answered 404.
 
-```ts app/pages/email/unsubscribe/index.ts
-import { Request, Response } from "@elements/app";
-import load from "@elements/email/pages/unsubscribe";
-import html from "./template";
+"Integration" at the top of this page has the app's page for the messages
+page and for the unsubscribe page, and the routes.
 
-export default function route(req: Request, res: Response) {
-  return new html({ data: load(req, res) });
-}
-```
-
-```ehtml app/pages/email/unsubscribe/template.ehtml
-import "./style.css";
-import type { UnsubscribeData } from "@elements/email/pages/unsubscribe";
-import { Unsubscribe } from "@elements/email/pages/unsubscribe/template";
-
-<html lang="en" (data: UnsubscribeData)>
-  <head>
-    <title>{data.title}</title>
-  </head>
-  <body>
-    <main class="container">
-      <Unsubscribe {data} />
-    </main>
-  </body>
-</html>
-```
-
-```ts index.ts
-import messages from "#app/pages/email/messages";
-import suppressions from "#app/pages/email/suppressions";
-import unsubscribe from "#app/pages/email/unsubscribe";
-
-app.route("/email/hooks/*", emailRouter);
-app.route("/email/messages", messages);
-app.route("/email/suppressions", suppressions);
-app.route("/email/unsubscribe/:token", unsubscribe);
-```
-
-## Functions
-
-Exported from `@elements/email`. Each has the `@server` build tag unless it is
-marked `@rpc`.
-
-| Function | What it does |
-|---|---|
-| `configure(opts?, hooks?): void` | Sets the options and hooks. |
-| `send(message): SendResult` | Checks the suppression list and the unsubscribes, calls Elements' `email()`, and records the message. |
-| `layoutData(message?): LayoutData` | What the layout template is passed as `data`. With a marketing message's `to`, `kind` and `topic`, it has the message's unsubscribe link. |
-| `findMessage(id)`, `findMessageByKey(idempotencyKey)` | One message, or null. |
-| `listMessages(filter?): MessagePage` | One page of the log, with the count of all that match. |
-| `isSuppressed(address): boolean`, `findSuppression(address)` | Whether an address is on the suppression list, and its row. |
-| `suppress(address, reason?, messageId?)` | Adds an address. Returns the row and whether it was added now. |
-| `unsuppress(id): Suppression` | Removes a suppression by deleting its row, and returns the row. |
-| `listSuppressions(filter?): SuppressionPage` | One page of the list, the latest first, with the count of all that match. The filter has `address` and `page`. |
-| `isSubscribed(address, topic?): boolean` | Whether marketing mail of the topic may be sent to the address. |
-| `unsubscribe({ address, topic }): Subscription` | Unsubscribes from a topic, or from all marketing mail with a null topic. |
-| `resubscribe({ address, topic }): Subscription` | Subscribes again. With a topic, the answer for all marketing mail is set to subscribed too. |
-| `signToken(scope)`, `readToken(token)`, `unsubscribeUrl(scope)` | The token of an unsubscribe link, the address and topic of a token (null when it is not valid), and the link. |
-| `receiveNotification(body): WebhookOutcome` | What the webhook route calls with the request's bytes. |
-| `verifySnsMessage(message): boolean` | Whether Amazon SNS signed a message for the configured topic. |
-| `handleEvent(event): void` | Records one verified Amazon SES event. |
-| `addSuppression(address): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. |
-| `removeSuppression(id): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. |
-| `unsubscribeWithToken(token, all?): Subscription` | `@rpc`. The token is the permission. |
-| `resubscribeWithToken(token): Subscription` | `@rpc`. The token is the permission. |
-
-## Set Up Amazon SES
+## Amazon SES
 
 `elements man deploy/email` does steps 1, 2, 3 and 7 from the terminal. The
 other steps are done once in the AWS console. Use one AWS region for every
@@ -598,3 +820,6 @@ send. No export names them.
   changed signature and another secret, and `configure` with no secret.
 - `src/rollback.test.ts`: a hook that throws rolls back the bounce and the
   suppression. It commits for real and removes its rows.
+- `src/readme.test.ts`: the two examples on this page that no reference app
+  has, the `configure` call with `onBounced` and `onComplained` and the
+  marketing message.

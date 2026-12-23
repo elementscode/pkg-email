@@ -1,5 +1,6 @@
 {
   name: "@elements/email",
+  description: "Email an app sends: a layout template for every email, a log of each message, a suppression list for addresses that bounced, unsubscribe links, and a webhook for Amazon SES delivery, bounce and complaint events.",
   version: "0.1.0",
 
   package: {
