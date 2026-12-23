@@ -9,4 +9,18 @@
     display: grid;
     gap: var(--dialog-gap);
   }
+
+  /* The line a refused add or remove is explained on. It keeps its height
+     while it is empty, so a message never changes the dialog's size. */
+  .email-suppressions-error {
+    min-block-size: 1lh;
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+  }
+
+  /* A page link opens the page at the list. */
+  .email-suppressions-list {
+    scroll-margin-block-start: var(--space-4);
+  }
 }

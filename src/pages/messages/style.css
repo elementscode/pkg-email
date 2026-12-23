@@ -3,6 +3,11 @@
 /* Rules go in the templates layer, so an app's overrides layer restyles
    them without editing the package. Only @elements/ui tokens are used. */
 @layer templates {
+  /* A filter or a page link opens the page at the list. */
+  .email-messages-list {
+    scroll-margin-block-start: var(--space-4);
+  }
+
   /* The time and the error under a message's state, each on its own line. */
   .email-messages-detail {
     display: block;

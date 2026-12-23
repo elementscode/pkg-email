@@ -2,7 +2,6 @@ import "./style.css";
 import type { SuppressionsData } from "./index";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
-import { Alert } from "@elements/ui/alert";
 import { Dialog, DialogClose, DialogFooter } from "@elements/ui/dialog";
 import { Field } from "@elements/ui/field";
 import { Input } from "@elements/ui/input";
@@ -23,6 +22,9 @@ interface RemoveForm {
   address: string;
   saving: boolean;
   error: string;
+
+  /** The selector of the control that takes the focus once the address is removed, or "". */
+  focusAfter: string;
 }
 
 function blankRemove(): RemoveForm {
@@ -32,7 +34,30 @@ function blankRemove(): RemoveForm {
     address: "",
     saving: false,
     error: "",
+    focusAfter: "",
   };
+}
+
+function removeButton(suppression: Suppression): string {
+  return `[data-email-suppression-remove="${suppression.id}"]`;
+}
+
+/* The control that takes the focus when an address's row is gone: Remove
+   on the row after it, else on the row before it, else Add address. */
+function focusAfter(suppressions: Suppression[], at: number): string {
+  const next = suppressions[at + 1] ?? suppressions[at - 1];
+
+  if (next) {
+    return removeButton(next);
+  }
+
+  return ".email-suppressions-add";
+}
+
+/* Where the focus goes when the remove dialog closes: the control chosen
+   by a remove, or the button that opened the dialog. */
+function removeFinalFocus(form: RemoveForm): string | boolean {
+  return form.focusAfter || true;
 }
 
 /** The address being added by hand. */
@@ -69,6 +94,7 @@ function remove(data: SuppressionsData, form: RemoveForm): void {
     const at = data.suppressions.findIndex((each) => each.id === removed.id);
 
     if (at !== -1) {
+      form.focusAfter = focusAfter(data.suppressions, at);
       data.suppressions.splice(at, 1);
       data.total -= 1;
     }
@@ -140,10 +166,12 @@ function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
     </PageHeader>
 
     <TableFrame
+      id="email-suppressions-list"
+      class="email-suppressions-list"
       page={data.page}
       pageSize={data.pageSize}
       total={data.total}
-      href={(page: number) => `${data.path}/suppressions?page=${page}`}
+      href={(page: number) => `${data.path}/suppressions?page=${page}#email-suppressions-list`}
       emptyTitle="No suppressed addresses."
       emptyDescription="Mail is sent to every address."
     >
@@ -166,6 +194,7 @@ function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
               <TableCell>{minute(suppression.suppressedAt)}</TableCell>
               <TableCell e:if={data.canManage} align="end">
                 <Button variant="outline" size="sm" class="email-suppressions-remove"
+                        data-email-suppression-remove={suppression.id}
                         onclick={() => startRemove(removing, suppression)}>
                   Remove
                 </Button>
@@ -177,9 +206,10 @@ function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
     </TableFrame>
 
     <Dialog e:if={data.canManage} open={removing.open} title="Remove address" description={removing.address}
-            size="sm" triggers=".email-suppressions-remove">
+            size="sm" triggers=".email-suppressions-remove"
+            finalFocus={() => removeFinalFocus(removing)}>
       <form class="email-suppressions-form" onsubmit={() => remove(data, removing)}>
-        <Alert e:if={removing.error !== ""} variant="danger" description={removing.error} />
+        <p class="email-suppressions-error" role="alert">{removing.error}</p>
 
         <DialogFooter>
           <DialogClose><Button variant="outline">Cancel</Button></DialogClose>
@@ -196,7 +226,7 @@ function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
           <Input name="address" type="email" value={adding.address} placeholder="name@example.com" required />
         </Field>
 
-        <Alert e:if={adding.error !== ""} variant="danger" description={adding.error} />
+        <p class="email-suppressions-error" role="alert">{adding.error}</p>
 
         <DialogFooter>
           <DialogClose><Button variant="outline">Cancel</Button></DialogClose>

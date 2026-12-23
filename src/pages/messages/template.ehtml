@@ -16,6 +16,10 @@ const STATUSES = [
   ...Object.values(MessageStatus).map((status) => ({ value: status, label: statusName(status) })),
 ];
 
+/* The id of the list's frame. A filter and a page link end with it, so the
+   page they load opens at the list. */
+const LIST_ID = "email-messages-list";
+
 /* The address of a page of the log with the filter that is showing. */
 function pageUrl(data: MessagesData, page: number): string {
   const query = new URLSearchParams();
@@ -30,7 +34,13 @@ function pageUrl(data: MessagesData, page: number): string {
 
   query.set("page", String(page));
 
-  return `${data.path}/messages?${query.toString()}`;
+  return `${data.path}/messages?${query.toString()}#${LIST_ID}`;
+}
+
+/** What is typed and chosen in the toolbar and not yet applied with Filter. */
+interface PendingFilter {
+  address: string;
+  status: string;
 }
 
 /* What a message is: its kind, and its topic when it has one. */
@@ -82,6 +92,7 @@ function count(total: number): string {
  */
 <Messages (
   data: MessagesData,
+  private pending: PendingFilter = { address: data.address, status: data.status },
 )>
   <div class="email-messages stack is-lg">
     <PageHeader
@@ -91,6 +102,8 @@ function count(total: number): string {
     />
 
     <TableFrame
+      id={LIST_ID}
+      class="email-messages-list"
       page={data.page}
       pageSize={data.pageSize}
       total={data.total}
@@ -103,7 +116,7 @@ function count(total: number): string {
     >
       <ToolbarForm
         slot="toolbar"
-        action={`${data.path}/messages`}
+        action={`${data.path}/messages#${LIST_ID}`}
         label="Filter messages"
         summary={count(data.total)}
       >
@@ -111,12 +124,12 @@ function count(total: number): string {
           slot="search"
           type="search"
           name="q"
-          value={data.address}
+          value={pending.address}
           placeholder="name@example.com"
           aria-label="Address"
         />
 
-        <NativeSelect name="status" value={data.status} options={STATUSES} aria-label="State" />
+        <NativeSelect name="status" value={pending.status} options={STATUSES} aria-label="State" />
 
         <Button slot="actions" type="submit" variant="outline">Filter</Button>
       </ToolbarForm>

@@ -1341,7 +1341,7 @@ test("email", () => {
       equal(page.includes("ada@example.com"), true);
       equal(page.includes("Your receipt"), true);
       equal(page.includes(">Sent<"), true);
-      equal(page.includes("action='/email/messages'"), true);
+      equal(page.includes("action='/email/messages#email-messages-list'"), true);
     });
 
     test("the messages page of an empty log says there are no messages", () => {
