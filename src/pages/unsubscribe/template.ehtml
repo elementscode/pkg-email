@@ -1,6 +1,8 @@
 import "./style.css";
 import type { UnsubscribeData } from "./index";
+import { Alert } from "@elements/ui/alert";
 import { Button } from "@elements/ui/button";
+import { PageHeader } from "@elements/ui/page-header";
 import { resubscribeWithToken, unsubscribeWithToken } from "../../rpc";
 
 /**
@@ -63,6 +65,16 @@ function sender(data: UnsubscribeData): string {
   return data.brandName === "" ? "" : ` from ${data.brandName}`;
 }
 
+/* The page's heading: the title while the address is subscribed, and what
+   happened otherwise. */
+function heading(data: UnsubscribeData): string {
+  if (!data.valid) {
+    return "This link does not work";
+  }
+
+  return data.subscribed ? data.title : "You are unsubscribed";
+}
+
 /**
  * The whole content of the unsubscribe page. It asks for no sign in: the
  * link's signed token names the address. It shows the address and the
@@ -75,13 +87,13 @@ function sender(data: UnsubscribeData): string {
   private state: State = blankState(),
 )>
   <div class="email-unsubscribe stack is-lg">
-    <div e:if={!data.valid} class="stack is-sm">
-      <h1>This link does not work</h1>
-      <p>The unsubscribe link is incomplete or was changed. Open the link in the email again.</p>
-    </div>
+    <PageHeader title={heading(data)} />
+
+    <p e:if={!data.valid}>
+      The unsubscribe link is incomplete or was changed. Open the link in the email again.
+    </p>
 
     <div e:if={data.valid && data.subscribed} class="stack is-sm">
-      <h1>Unsubscribe</h1>
       <p>
         <span class="email-unsubscribe-address">{data.address}</span>
         gets {data.topicName}{sender(data)}.
@@ -100,7 +112,6 @@ function sender(data: UnsubscribeData): string {
     </div>
 
     <div e:if={data.valid && !data.subscribed} class="stack is-sm">
-      <h1>You are unsubscribed</h1>
       <p>
         <span class="email-unsubscribe-address">{data.address}</span>
         will not get {scopeName(data, state)}{sender(data)}.
@@ -115,6 +126,6 @@ function sender(data: UnsubscribeData): string {
       </div>
     </div>
 
-    <p class="email-unsubscribe-error" role="alert">{state.error}</p>
+    <Alert e:if={state.error !== ""} variant="danger" description={state.error} />
   </div>
 </Unsubscribe>

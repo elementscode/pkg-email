@@ -1,13 +1,14 @@
 import { Request, Response } from "@elements/app";
 import { authorize, emailOptions } from "../../configure";
 import { EmailAction, Message, MessageStatus } from "../../models";
-import { listMessages } from "../../services";
+import { PAGE_SIZE, listMessages } from "../../services";
 
 /**
  * What the messages page shows. title is the page's title, for the app's
  * <title>. path is the email path from the app's config, and the links in
  * the page start with it. status and address are the filter that was asked
- * for, and status is "" for every state.
+ * for, and status is "" for every state. total is the count of every
+ * message that matches, and pageSize is the most rows a page holds.
  */
 export interface MessagesData {
   title: string;
@@ -18,6 +19,7 @@ export interface MessagesData {
   total: number;
   page: number;
   pages: number;
+  pageSize: number;
 }
 
 /* One value of a query parameter that may be given more than once. */
@@ -56,6 +58,7 @@ export default function load(req: Request, res: Response): MessagesData {
     path: emailOptions().path,
     status: status ?? "",
     address,
+    pageSize: PAGE_SIZE,
     ...found,
   };
 }

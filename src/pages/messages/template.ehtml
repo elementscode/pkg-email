@@ -2,12 +2,12 @@ import "./style.css";
 import type { MessagesData } from "./index";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
-import { Empty } from "@elements/ui/empty";
-import { Field } from "@elements/ui/field";
 import { Input } from "@elements/ui/input";
 import { NativeSelect } from "@elements/ui/native-select";
-import { Pagination } from "@elements/ui/pagination";
+import { PageHeader } from "@elements/ui/page-header";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { TableFrame } from "@elements/ui/table-frame";
+import { ToolbarForm } from "@elements/ui/toolbar";
 import { minute, statusLook } from "../../format";
 import { Message, MessageKind, MessageStatus, statusName } from "../../models";
 
@@ -75,68 +75,80 @@ function count(total: number): string {
 
 /**
  * The whole content of the messages page: the log of messages an app has
- * sent, newest first, with a filter by state and by address. A message's
- * subject is shown and its body is not kept. data is what the page's load
- * function returns.
+ * sent, newest first, one page at a time, with a filter by state and by
+ * address. The filter and the page are in the address. A message's subject
+ * is shown and its body is not kept. data is what the page's load function
+ * returns.
  */
 <Messages (
   data: MessagesData,
 )>
-  <div class="email-messages stack is-xl">
-    <header class="stack is-xs">
-      <p class="eyebrow">Email</p>
-      <h1>{data.title}</h1>
-      <p class="lede">Every message the app has sent, and what became of it. Bodies are not kept.</p>
-    </header>
+  <div class="email-messages stack is-lg">
+    <PageHeader
+      label="Email"
+      title={data.title}
+      description="Every message the app has sent, and what became of it. Bodies are not kept."
+    />
 
-    <form class="email-messages-filter" method="get" action={`${data.path}/messages`}>
-      <Field label="State" reserveError={false}>
-        <NativeSelect name="status" value={data.status} options={STATUSES} />
-      </Field>
+    <TableFrame
+      page={data.page}
+      pageSize={data.pageSize}
+      total={data.total}
+      href={(page: number) => pageUrl(data, page)}
+      filtered={data.status !== "" || data.address !== ""}
+      emptyTitle="No messages."
+      emptyDescription="A message appears here when the app sends one."
+      filteredTitle="No messages match."
+      filteredDescription="Change the address or the state."
+    >
+      <ToolbarForm
+        slot="toolbar"
+        action={`${data.path}/messages`}
+        label="Filter messages"
+        summary={count(data.total)}
+      >
+        <Input
+          slot="search"
+          type="search"
+          name="q"
+          value={data.address}
+          placeholder="name@example.com"
+          aria-label="Address"
+        />
 
-      <Field label="Address" reserveError={false}>
-        <Input name="q" type="search" value={data.address} placeholder="name@example.com" />
-      </Field>
+        <NativeSelect name="status" value={data.status} options={STATUSES} aria-label="State" />
 
-      <Button type="submit" variant="outline">Filter</Button>
-    </form>
+        <Button slot="actions" type="submit" variant="outline">Filter</Button>
+      </ToolbarForm>
 
-    <Empty e:if={data.messages.length === 0} variant="outline" class="flex-none"
-           title="No messages." description="A message appears here when the app sends one." />
-
-    <Table e:if={data.messages.length > 0} label="Messages" class="email-messages-list">
-      <table>
-        <thead>
-          <tr>
-            <TableHead>Queued</TableHead>
-            <TableHead>To</TableHead>
-            <TableHead>Subject</TableHead>
-            <TableHead>Kind</TableHead>
-            <TableHead>State</TableHead>
-          </tr>
-        </thead>
-        <tbody>
-          <tr e:for={message of data.messages} e:key={(each) => each.id}>
-            <TableCell>{minute(message.createdAt)}</TableCell>
-            <TableCell>{message.address}</TableCell>
-            <TableCell wrap>{message.subject}</TableCell>
-            <TableCell>{kindOf(message)}</TableCell>
-            <TableCell wrap>
-              <Badge variant={statusLook(message.status)}>{statusName(message.status)}</Badge>
-              <span e:if={message.status !== MessageStatus.Queued} class="email-messages-detail">
-                {minute(reachedAt(message))}
-              </span>
-              <span e:if={message.error !== null} class="email-messages-detail">{message.error}</span>
-            </TableCell>
-          </tr>
-        </tbody>
-      </table>
-    </Table>
-
-    <div class="cluster justify-between">
-      <p class="email-messages-count">{count(data.total)}</p>
-      <Pagination e:if={data.pages > 1} page={data.page} total={data.pages}
-                  href={(page: number) => pageUrl(data, page)} />
-    </div>
+      <Table label="Messages">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Created</TableHead>
+              <TableHead>To</TableHead>
+              <TableHead>Subject</TableHead>
+              <TableHead>Kind</TableHead>
+              <TableHead>State</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={message of data.messages} e:key={(each) => each.id}>
+              <TableCell>{minute(message.createdAt)}</TableCell>
+              <TableCell>{message.address}</TableCell>
+              <TableCell wrap>{message.subject}</TableCell>
+              <TableCell>{kindOf(message)}</TableCell>
+              <TableCell wrap>
+                <Badge variant={statusLook(message.status)}>{statusName(message.status)}</Badge>
+                <span e:if={message.status !== MessageStatus.Queued} class="email-messages-detail">
+                  {minute(reachedAt(message))}
+                </span>
+                <span e:if={message.error !== null} class="email-messages-detail">{message.error}</span>
+              </TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </TableFrame>
   </div>
 </Messages>

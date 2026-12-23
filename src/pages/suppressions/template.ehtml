@@ -2,12 +2,13 @@ import "./style.css";
 import type { SuppressionsData } from "./index";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
+import { Alert } from "@elements/ui/alert";
 import { Dialog, DialogClose, DialogFooter } from "@elements/ui/dialog";
-import { Empty } from "@elements/ui/empty";
 import { Field } from "@elements/ui/field";
 import { Input } from "@elements/ui/input";
-import { Pagination } from "@elements/ui/pagination";
+import { PageHeader } from "@elements/ui/page-header";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { TableFrame } from "@elements/ui/table-frame";
 import { minute } from "../../format";
 import { Suppression, SuppressionReason, reasonName } from "../../models";
 import { addSuppression, removeSuppression } from "../../rpc";
@@ -59,16 +60,17 @@ function startRemove(form: RemoveForm, suppression: Suppression): void {
   form.open = true;
 }
 
-function remove(suppressions: Suppression[], form: RemoveForm): void {
+function remove(data: SuppressionsData, form: RemoveForm): void {
   form.saving = true;
   form.error = "";
 
   try {
     const removed = removeSuppression(form.id);
-    const at = suppressions.findIndex((each) => each.id === removed.id);
+    const at = data.suppressions.findIndex((each) => each.id === removed.id);
 
     if (at !== -1) {
-      suppressions.splice(at, 1);
+      data.suppressions.splice(at, 1);
+      data.total -= 1;
     }
 
     form.open = false;
@@ -84,18 +86,16 @@ function startAdd(form: AddForm): void {
   form.open = true;
 }
 
-function add(suppressions: Suppression[], form: AddForm): void {
+/* Adds an address, then opens the first page of the list, which the server
+   reads again: a new address is at its top, and the count is the server's. */
+function add(data: SuppressionsData, form: AddForm): void {
   form.saving = true;
   form.error = "";
 
   try {
-    const added = addSuppression(form.address);
-
-    if (!suppressions.some((each) => each.id === added.id)) {
-      suppressions.unshift(added);
-    }
-
+    addSuppression(form.address);
     form.open = false;
+    window.location.assign(`${data.path}/suppressions`);
   } catch (e) {
     form.error = (e as Error).message;
   }
@@ -127,60 +127,59 @@ function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
   private removing: RemoveForm = blankRemove(),
   private adding: AddForm = blankAdd(),
 )>
-  <div class="email-suppressions stack is-xl">
-    <header class="stack is-xs">
-      <p class="eyebrow">Email</p>
-      <div class="cluster justify-between">
-        <h1>{data.title}</h1>
-        <Button e:if={data.canManage} variant="primary" class="email-suppressions-add"
-                onclick={() => startAdd(adding)}>
-          Add address
-        </Button>
-      </div>
-      <p class="lede">
-        No mail is sent to these addresses. An address is added when a message to it
-        bounces permanently or the recipient marks a message as spam.
-      </p>
-    </header>
+  <div class="email-suppressions stack is-lg">
+    <PageHeader
+      label="Email"
+      title={data.title}
+      description="No mail is sent to these addresses. An address is added when a message to it bounces permanently or the recipient marks a message as spam."
+    >
+      <Button e:if={data.canManage} slot="actions" variant="primary" class="email-suppressions-add"
+              onclick={() => startAdd(adding)}>
+        Add address
+      </Button>
+    </PageHeader>
 
-    <Empty e:if={data.suppressions.length === 0} variant="outline" class="flex-none"
-           title="No suppressed addresses." description="Mail is sent to every address." />
-
-    <Table e:if={data.suppressions.length > 0} label="Suppressed addresses" class="email-suppressions-list">
-      <table>
-        <thead>
-          <tr>
-            <TableHead>Address</TableHead>
-            <TableHead>Reason</TableHead>
-            <TableHead>Since</TableHead>
-            <TableHead e:if={data.canManage} align="end">Remove</TableHead>
-          </tr>
-        </thead>
-        <tbody>
-          <tr e:for={suppression of data.suppressions} e:key={(each) => each.id}>
-            <TableCell>{suppression.address}</TableCell>
-            <TableCell>
-              <Badge variant={look(suppression.reason)}>{reasonName(suppression.reason)}</Badge>
-            </TableCell>
-            <TableCell>{minute(suppression.suppressedAt)}</TableCell>
-            <TableCell e:if={data.canManage} align="end">
-              <Button variant="outline" size="sm" class="email-suppressions-remove"
-                      onclick={() => startRemove(removing, suppression)}>
-                Remove
-              </Button>
-            </TableCell>
-          </tr>
-        </tbody>
-      </table>
-    </Table>
-
-    <Pagination e:if={data.pages > 1} page={data.page} total={data.pages}
-                href={(page: number) => `${data.path}/suppressions?page=${page}`} />
+    <TableFrame
+      page={data.page}
+      pageSize={data.pageSize}
+      total={data.total}
+      href={(page: number) => `${data.path}/suppressions?page=${page}`}
+      emptyTitle="No suppressed addresses."
+      emptyDescription="Mail is sent to every address."
+    >
+      <Table label="Suppressed addresses">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Address</TableHead>
+              <TableHead>Reason</TableHead>
+              <TableHead>Since</TableHead>
+              <TableHead e:if={data.canManage} align="end">Remove</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={suppression of data.suppressions} e:key={(each) => each.id}>
+              <TableCell>{suppression.address}</TableCell>
+              <TableCell>
+                <Badge variant={look(suppression.reason)}>{reasonName(suppression.reason)}</Badge>
+              </TableCell>
+              <TableCell>{minute(suppression.suppressedAt)}</TableCell>
+              <TableCell e:if={data.canManage} align="end">
+                <Button variant="outline" size="sm" class="email-suppressions-remove"
+                        onclick={() => startRemove(removing, suppression)}>
+                  Remove
+                </Button>
+              </TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </TableFrame>
 
     <Dialog e:if={data.canManage} open={removing.open} title="Remove address" description={removing.address}
             size="sm" triggers=".email-suppressions-remove">
-      <form class="email-suppressions-form" onsubmit={() => remove(data.suppressions, removing)}>
-        <p class="email-suppressions-error" role="alert">{removing.error}</p>
+      <form class="email-suppressions-form" onsubmit={() => remove(data, removing)}>
+        <Alert e:if={removing.error !== ""} variant="danger" description={removing.error} />
 
         <DialogFooter>
           <DialogClose><Button variant="outline">Cancel</Button></DialogClose>
@@ -192,12 +191,12 @@ function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
     <Dialog e:if={data.canManage} open={adding.open} title="Add address"
             description="No mail is sent to an address on the list." size="sm"
             triggers=".email-suppressions-add">
-      <form class="email-suppressions-form" onsubmit={() => add(data.suppressions, adding)}>
+      <form class="email-suppressions-form" onsubmit={() => add(data, adding)}>
         <Field label="Address">
           <Input name="address" type="email" value={adding.address} placeholder="name@example.com" required />
         </Field>
 
-        <p class="email-suppressions-error" role="alert">{adding.error}</p>
+        <Alert e:if={adding.error !== ""} variant="danger" description={adding.error} />
 
         <DialogFooter>
           <DialogClose><Button variant="outline">Cancel</Button></DialogClose>

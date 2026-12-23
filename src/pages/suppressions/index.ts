@@ -1,15 +1,15 @@
 import { Request, Response } from "@elements/app";
 import { authorize, emailOptions, may } from "../../configure";
 import { EmailAction, Suppression } from "../../models";
-import { listSuppressions } from "../../services";
+import { PAGE_SIZE, listSuppressions } from "../../services";
 
 /**
  * What the suppressions page shows. title is the page's title, for the
  * app's <title>. path is the email path from the app's config. canManage
  * is whether the current session may add and remove addresses: without it
  * the page only lists them. suppressions is one page of the list, total is
- * the count of every address on the list, and page and pages are the page
- * shown and how many there are.
+ * the count of every address on the list, page and pages are the page
+ * shown and how many there are, and pageSize is the most rows a page holds.
  */
 export interface SuppressionsData {
   title: string;
@@ -19,6 +19,7 @@ export interface SuppressionsData {
   total: number;
   page: number;
   pages: number;
+  pageSize: number;
 }
 
 /* One value of a query parameter that may be given more than once. */
@@ -43,6 +44,7 @@ export default function load(req: Request, res: Response): SuppressionsData {
     title: "Suppressions",
     path: emailOptions().path,
     canManage: may(EmailAction.ManageSuppressions),
+    pageSize: PAGE_SIZE,
     ...found,
   };
 }
