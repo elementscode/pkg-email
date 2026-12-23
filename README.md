@@ -11,7 +11,7 @@ checks the suppression list and the unsubscribes and then calls Elements'
 
 ## Integration
 
-The examples are copied from the reference app `apps/services`, except where
+The examples are copied from the scaffold `apps/services`, except where
 a line says otherwise. `apps/services` also installs `@elements/auth` and
 `@elements/auth-password`, whose reset email is the example of sending.
 
@@ -21,7 +21,7 @@ a line says otherwise. `apps/services` also installs `@elements/auth` and
 elements install @elements/email
 ```
 
-### Config
+### Config Keys
 
 The package reads one section of the app's `config.jsoc`. The section is
 named `mail`, because Elements reads its SMTP settings from the `email`
@@ -82,7 +82,7 @@ The package has three pages and one router. The messages page and the
 suppressions page are for staff. Each is a page of the app, which holds
 `<html>` and the app's layout. This is the messages page of `apps/services`,
 which names the page "Email Log" in its menu and sets `title` to match.
-`shellFor`, `Shell`, `SiteLayout` and the favicon are files of that app. The
+`shellFor`, `Shell`, `SiteLayout` and the favicon are files of that scaffold. The
 suppressions page is written the same way with `pages/suppressions`,
 `SuppressionsData` and `<Suppressions {data} />`.
 
@@ -289,7 +289,7 @@ authPassword.configure(config.authPassword as AuthPasswordOptions, {
 `onComplained` the first time a recipient marks a message as spam. The
 package adds the address to the suppression list itself, so an app passes
 these hooks only to keep its own record of the event, such as a line in its
-log. No reference app passes them. This
+log. No scaffold passes them. This
 example is compiled and run by the package's test `src/readme.test.ts`, which
 passes a hook that allows every action where the app passes `authorizeEmail`:
 
@@ -564,7 +564,7 @@ body inside this package's layout, and the app's hook sends the email.
 `apps/services` writes for the reset email of `@elements/auth-password`,
 which is a transactional message.
 
-A marketing message names its kind and its topic. No reference app sends one.
+A marketing message names its kind and its topic. No scaffold sends one.
 This example is compiled and run by the package's test `src/readme.test.ts`.
 `NewsletterEmail` is an email template of the app with the attributes
 `layout` and `name`, and `Reader` and `Issue` are types of the app.
@@ -679,14 +679,7 @@ email it is used in.
 ## Webhooks
 
 `@elements/email/router` has one route, `POST /sns`, which Amazon SNS posts
-to. The app mounts the router at a path a request can reach without a
-session:
-
-```ts index.ts
-import { router as emailRouter } from "@elements/email/router";
-
-app.route("/email/hooks/*", emailRouter);
-```
+to. "Routes" in "Integration" shows the line that mounts the router.
 
 The route has no session. It accepts a request only when all of these hold:
 
@@ -820,6 +813,6 @@ send. No export names them.
   changed signature and another secret, and `configure` with no secret.
 - `src/rollback.test.ts`: a hook that throws rolls back the bounce and the
   suppression. It commits for real and removes its rows.
-- `src/readme.test.ts`: the two examples on this page that no reference app
+- `src/readme.test.ts`: the two examples on this page that no scaffold
   has, the `configure` call with `onBounced` and `onComplained` and the
   marketing message.
