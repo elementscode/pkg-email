@@ -89,6 +89,17 @@ export interface OutgoingMessage {
   /** A short key the sender defines, such as "newsletter". A person can unsubscribe from one topic. */
   topic?: string;
 
+  /**
+   * The unsubscribe link of a marketing message, which `send` refuses to
+   * send without one: the whole address of the app's unsubscribe page for
+   * this message's address and topic. The app builds it from `getAppUrl()`,
+   * the path it routes the unsubscribe page at, and the token `signToken`
+   * returns. `send` puts it in the List-Unsubscribe header, and the app
+   * passes the same link to `layoutData` for the footer. A transactional
+   * message has none.
+   */
+  unsubscribeUrl?: string;
+
   /** The id of the app's user the message is for. */
   userId?: string;
 
@@ -126,12 +137,10 @@ export interface SendResult {
   message: Message;
 }
 
-/** The fields of a message that decide its unsubscribe link. */
-export type LinkScope = Pick<OutgoingMessage, "to" | "kind" | "topic">;
-
 /**
  * What the layout template shows around a message's content. `layoutData`
- * returns it from the options the app passed to `configure`.
+ * returns it from the options the app passed to `configure` and the
+ * unsubscribe link the app passes it.
  */
 export interface LayoutData {
   /** The name in the header and the footer. "" shows none. */
@@ -149,7 +158,7 @@ export interface LayoutData {
   /** The company's postal address, shown in the footer. */
   postalAddress: string | null;
 
-  /** The unsubscribe link of a marketing message, or null for a transactional message. */
+  /** The unsubscribe link the app built for a marketing message, or null for a transactional message. */
   unsubscribeUrl: string | null;
 }
 

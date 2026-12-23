@@ -117,8 +117,9 @@ function startAdd(form: AddForm): void {
 }
 
 /* Adds an address, then opens the first page of the list, which the server
-   reads again: a new address is at its top, and the count is the server's. */
-function add(data: SuppressionsData, form: AddForm): void {
+   reads again: a new address is at its top, and the count is the server's.
+   The first page is the path the browser is on with no query. */
+function add(form: AddForm): void {
   if (form.saving) {
     return;
   }
@@ -129,7 +130,7 @@ function add(data: SuppressionsData, form: AddForm): void {
   try {
     addSuppression(form.address);
     form.open = false;
-    window.location.assign(`${data.path}/suppressions`);
+    window.location.assign(window.location.pathname);
   } catch (e) {
     form.error = (e as Error).message;
   }
@@ -179,7 +180,7 @@ function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
       page={data.page}
       pageSize={data.pageSize}
       total={data.total}
-      href={(page: number) => `${data.path}/suppressions?page=${page}#email-suppressions-list`}
+      href={(page: number) => `?page=${page}#email-suppressions-list`}
       emptyTitle="No suppressed addresses."
       emptyDescription="Mail is sent to every address."
     >
@@ -229,7 +230,7 @@ function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
     <Dialog e:if={data.canManage} open={adding.open} title="Add address"
             description="No mail is sent to an address on the list." size="sm"
             triggers=".email-suppressions-add">
-      <form class="email-suppressions-form" onsubmit={() => add(data, adding)}>
+      <form class="email-suppressions-form" onsubmit={() => add(adding)}>
         <Field label="Address">
           <Input name="address" type="email" value={adding.address} placeholder="name@example.com" required />
         </Field>

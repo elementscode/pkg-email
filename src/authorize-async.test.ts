@@ -12,7 +12,6 @@ const OPTIONS: EmailOptions = {
   fromAddress: "hello@example.com",
   fromName: "Example Co",
   signingSecret: "secret-one",
-  baseUrl: "https://app.example.com",
   brandName: "Example Co",
 };
 

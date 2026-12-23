@@ -1,6 +1,6 @@
+import { ValidationError } from "@elements/app";
 import { emailOptions } from "./configure";
-import { LayoutData, LinkScope, MessageKind, OutgoingMessage, normalizeAddress } from "./models";
-import { unsubscribeUrl } from "./token";
+import { LayoutData, MessageKind, OutgoingMessage, normalizeAddress } from "./models";
 
 /** The name of the Amazon SES message tag that holds the id of a message's row. */
 export const MESSAGE_TAG = "emailMessageId";
@@ -32,34 +32,43 @@ function fromHeader(): string | undefined {
 }
 
 /**
- * The unsubscribe link of a message, or null for a transactional message,
- * which has none.
+ * The unsubscribe link of a message: the `unsubscribeUrl` the app gave a
+ * marketing message, or null for a transactional message, which has none.
+ * The package builds no link, because only the app knows its own URL and
+ * where it routes the unsubscribe page. A marketing message with no link,
+ * or with one that is not a whole http or https address, throws.
  *
  * @server
  */
-export function linkFor(message: LinkScope): string | null {
+export function linkFor(message: Pick<OutgoingMessage, "kind" | "unsubscribeUrl">): string | null {
   if (message.kind !== MessageKind.Marketing) {
     return null;
   }
 
-  return unsubscribeUrl({
-    address: normalizeAddress(message.to),
-    topic: message.topic ?? null,
-  });
+  const link = (message.unsubscribeUrl ?? "").trim();
+
+  if (!/^https?:\/\/\S+$/.test(link)) {
+    throw new ValidationError(
+      "@elements/email: a marketing message needs an unsubscribeUrl, the whole address of the app's unsubscribe page with the token of signToken().",
+    );
+  }
+
+  return link;
 }
 
 /**
  * What the layout template shows: the brand, the logo, the accent color
- * and the postal address from the options, and the unsubscribe link of the
- * message. The app passes it to its email template, which passes it to
- * `<Layout data={...}>`. With no message, or a transactional one, the
- * layout has no unsubscribe link.
+ * and the postal address from the options, and the unsubscribe link the
+ * app passes. The app passes the result to its email template, which
+ * passes it to `<Layout data={...}>`. `unsubscribeUrl` is the same link the
+ * app gives `send` for a marketing message. With none, as for a
+ * transactional message, the layout has no unsubscribe link.
  *
- *   new NewsEmail({ layout: email.layoutData({ to, kind: "marketing", topic: "newsletter" }), issue })
+ *   new NewsEmail({ layout: email.layoutData(unsubscribeUrl), issue })
  *
  * @server
  */
-export function layoutData(message?: LinkScope): LayoutData {
+export function layoutData(unsubscribeUrl: string | null = null): LayoutData {
   const options = emailOptions();
 
   return {
@@ -68,7 +77,7 @@ export function layoutData(message?: LinkScope): LayoutData {
     logoWidth: options.logoWidth,
     accentColor: options.accentColor,
     postalAddress: options.postalAddress,
-    unsubscribeUrl: message ? linkFor(message) : null,
+    unsubscribeUrl,
   };
 }
 
@@ -77,8 +86,9 @@ export function layoutData(message?: LinkScope): LayoutData {
  * `X-SES-MESSAGE-TAGS` header, which Amazon SES returns with each delivery,
  * bounce and complaint, and its configuration set when one is configured.
  * A marketing message has the `List-Unsubscribe` and
- * `List-Unsubscribe-Post` headers of RFC 8058, so a mail program shows its
- * own unsubscribe button and posts to the link when it is pressed.
+ * `List-Unsubscribe-Post` headers of RFC 8058 with `link`, the unsubscribe
+ * link the app gave, so a mail program shows its own unsubscribe button and
+ * posts to the link when it is pressed.
  *
  * @server
  */

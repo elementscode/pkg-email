@@ -29,9 +29,6 @@ section.
 
 ```jsoc config.jsoc
 mail: {
-  path: "/b/email",
-  unsubscribePath: "/email/unsubscribe",
-  baseUrl: env("APP_URL", "http://localhost:4100"),
   signingSecret: env("EMAIL_SIGNING_SECRET", ""),
   configurationSet: env("SES_CONFIGURATION_SET", ""),
   snsTopicArn: env("SES_SNS_TOPIC_ARN", ""),
@@ -43,7 +40,7 @@ mail: {
 },
 ```
 
-`signingSecret` signs unsubscribe links and needs a value in every
+`signingSecret` signs the token of every unsubscribe link and needs a value in every
 environment, development included: `configure` throws `NoSigningSecretError`
 without one. Set `EMAIL_SIGNING_SECRET` in `config/env/development.env` to any
 value, and in `config/env/production.env` to a long random value that you
@@ -54,12 +51,12 @@ the app's `email.live` false, Elements writes each message to the server log
 and Amazon SES is not called. In production, `SES_CONFIGURATION_SET` is the
 name of the Amazon SES configuration set and `SES_SNS_TOPIC_ARN` is the ARN
 of the Amazon SNS topic, both from the AWS console. "Amazon SES" on this page
-has the steps. `baseUrl` is the start of every unsubscribe link: set
-`APP_URL` in production to the public address of the app.
+has the steps.
 
-`path` is the path the two staff pages are routed under. `unsubscribePath` is
-the path of the unsubscribe page, which `apps/services` routes outside `/b`,
-because a person opens it without signing in.
+No key holds a path or the app's address. The app's `index.ts` decides where
+the three pages and the webhook are, and the app builds each unsubscribe
+link itself, from `getAppUrl()`, its own route and the token `signToken`
+returns. "Emails" on this page has the code.
 
 ### Setup
 
@@ -173,9 +170,15 @@ import { NOBODY, Viewer } from "#app/shared/viewer";
 </html>
 ```
 
-The routes go in `index.ts`. The router has the webhook that Amazon SNS posts
-to, at `/email/hooks/sns`. The app's middleware lets `/email/hooks/sns` and
-every path under `/email/unsubscribe/` through without a session.
+None of the three templates takes `links`, because no page links to another
+page: a filter and a page link are queries on the page the browser is on.
+
+The routes go in `index.ts`, at paths the app chooses. The router's one
+route, `POST /sns`, is relative to the path the app mounts it at, so here
+Amazon SNS posts to `/email/hooks/sns`. The unsubscribe page is routed
+outside `/b`, because a person opens it without signing in, and its route
+ends in `:token`. The app's middleware lets `/email/hooks/sns` and every
+path under `/email/unsubscribe/` through without a session.
 
 ```ts index.ts
 import { router as emailRouter } from "@elements/email/router";
@@ -428,10 +431,7 @@ The options are a section of the app's `config.jsoc`. The section is not named
 | `replyTo` | `string \| null` | `null` | The address a reply goes to. `null` uses `email.replyTo` of the app's config. |
 | `configurationSet` | `string \| null` | `null` | The name of the Amazon SES configuration set that publishes events to the SNS topic. |
 | `snsTopicArn` | `string \| null` | `null` | The ARN of the Amazon SNS topic. The webhook refuses every notification from another topic, and refuses all of them while this is not set. |
-| `signingSecret` | `string \| null` | `null` | The secret that signs unsubscribe links. Required: `configure` throws `NoSigningSecretError` without one. |
-| `baseUrl` | `string \| null` | `null` | The app's public address with no path, such as `https://example.com`. Unsubscribe links start with it. `null` uses `getAppUrl()`. |
-| `path` | `string` | `"/email"` | The path the app routes the pages under. |
-| `unsubscribePath` | `string \| null` | `null` | The path the app routes the unsubscribe page at, with no token, such as `/email/unsubscribe`. An app passes it when its staff pages are under a path only signed in people can open. `null` is `path` followed by `/unsubscribe`. |
+| `signingSecret` | `string \| null` | `null` | The secret that signs the token of an unsubscribe link. Required: `configure` throws `NoSigningSecretError` without one. |
 | `brandName` | `string` | `""` | The name in the header and the footer of the layout. |
 | `logoUrl` | `string \| null` | `null` | The address of a logo for the layout's header. `null` shows the brand name as text. |
 | `logoWidth` | `number` | `140` | The width of the logo in pixels. |
@@ -483,7 +483,7 @@ marked `@rpc`.
 |---|---|
 | `configure(opts?, hooks?): void` | Sets the options and hooks. |
 | `send(message): SendResult` | Checks the suppression list and the unsubscribes, calls Elements' `email()`, and records the message. |
-| `layoutData(message?): LayoutData` | What the layout template is passed as `data`. With a marketing message's `to`, `kind` and `topic`, it has the message's unsubscribe link. |
+| `layoutData(unsubscribeUrl?: string \| null): LayoutData` | What the layout template is passed as `data`. With the unsubscribe link the app built for a marketing message, the layout's footer has that link. With none, it has no unsubscribe link. |
 | `findMessage(id)`, `findMessageByKey(idempotencyKey)` | One message, or null. |
 | `listMessages(filter?): MessagePage` | One page of the log, with the count of all that match. |
 | `isSuppressed(address): boolean`, `findSuppression(address)` | Whether an address is on the suppression list, and its row. |
@@ -493,7 +493,7 @@ marked `@rpc`.
 | `isSubscribed(address, topic?): boolean` | Whether marketing mail of the topic may be sent to the address. |
 | `unsubscribe({ address, topic }): Subscription` | Unsubscribes from a topic, or from all marketing mail with a null topic. |
 | `resubscribe({ address, topic }): Subscription` | Subscribes again. With a topic, the answer for all marketing mail is set to subscribed too. |
-| `signToken(scope)`, `readToken(token)`, `unsubscribeUrl(scope)` | The token of an unsubscribe link, the address and topic of a token (null when it is not valid), and the link. |
+| `signToken({ address, topic }): string`, `readToken(token)` | The signed token of an unsubscribe link, and the address and topic of a token (null when it is not valid). The app joins the token to `getAppUrl()` and the path it routes the unsubscribe page at. The package builds no link. |
 | `receiveNotification(body): WebhookOutcome` | What the webhook route calls with the request's bytes. |
 | `verifySnsMessage(message): boolean` | Whether Amazon SNS signed a message for the configured topic. |
 | `handleEvent(event): void` | Records one verified Amazon SES event. |
@@ -518,6 +518,7 @@ and "Emails" below has a marketing message.
 | `body` | `EmailBody` | An instance of an email template of the app. `send` passes it to `email()` unchanged. |
 | `kind` | `MessageKind`, or `"transactional"` or `"marketing"` | Why the message is sent. |
 | `topic` | `string`, optional | A key the sender defines, in lower case letters, digits and dashes, such as `newsletter`. A person can unsubscribe from one topic. |
+| `unsubscribeUrl` | `string`, required for a marketing message | The whole address of the app's unsubscribe page for this address and topic, which the app builds: `getAppUrl()`, the path it routes the unsubscribe page at, and `signToken({ address, topic })`. `send` puts it in the `List-Unsubscribe` header. A marketing message with none, or with one that does not start with `http://` or `https://`, throws a `ValidationError` and nothing is recorded. |
 | `userId` | `string`, optional | The id of the app's user. |
 | `idempotencyKey` | `string` | The sender's key for this message. A job that runs twice calls `send` with the same key, and the second call sends nothing. |
 
@@ -548,7 +549,7 @@ waits for a commit. The job's retries call `send` with the same
 
 Every message has two Amazon SES headers: `X-SES-MESSAGE-TAGS` with the id of
 its row, and `X-SES-CONFIGURATION-SET` when `configurationSet` is set. A
-marketing message also has `List-Unsubscribe` with its signed link and
+marketing message also has `List-Unsubscribe` with its `unsubscribeUrl` and
 `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), so a mail
 program shows its own unsubscribe button.
 
@@ -564,12 +565,17 @@ body inside this package's layout, and the app's hook sends the email.
 `apps/services` writes for the reset email of `@elements/auth-password`,
 which is a transactional message.
 
-A marketing message names its kind and its topic. No scaffold sends one.
-This example is compiled and run by the package's test `src/readme.test.ts`.
-`NewsletterEmail` is an email template of the app with the attributes
-`layout` and `name`, and `Reader` and `Issue` are types of the app.
+A marketing message names its kind, its topic and its unsubscribe link. The
+app builds the link: `getAppUrl()`, the path its `index.ts` routes the
+unsubscribe page at, and the token `signToken` makes for the address and
+the topic. A null topic is a link to all marketing mail. No scaffold sends a
+marketing message. This example is compiled and run by the package's test
+`src/readme.test.ts`. `NewsletterEmail` is an email template of the app with
+the attributes `layout` and `name`, and `Reader` and `Issue` are types of
+the app.
 
 ```ts app/shared/newsletter.ts
+import { getAppUrl } from "@elements/app";
 import * as email from "@elements/email";
 import { MessageKind } from "@elements/email/models";
 import NewsletterEmail from "#app/emails/newsletter";
@@ -585,28 +591,32 @@ interface Issue {
   subject: string;
 }
 
+/* The app's URL, the path index.ts routes the unsubscribe page at, and the signed token. */
+function unsubscribeUrl(address: string, topic: string | null): string {
+  return `${getAppUrl()}/email/unsubscribe/${email.signToken({ address, topic })}`;
+}
+
 function sendIssue(issue: Issue, reader: Reader) {
-  const message = {
+  const link = unsubscribeUrl(reader.email, "newsletter");
+
+  return email.send({
     to: reader.email,
     kind: MessageKind.Marketing,
     topic: "newsletter",
-  };
-
-  return email.send({
-    ...message,
+    unsubscribeUrl: link,
     subject: issue.subject,
-    body: new NewsletterEmail({ layout: email.layoutData(message), name: reader.name }),
+    body: new NewsletterEmail({ layout: email.layoutData(link), name: reader.name }),
     userId: reader.id,
     idempotencyKey: `issue:${issue.id}:${reader.id}`,
   });
 }
 ```
 
-`layoutData` is given the message's address, kind and topic, and the layout
-of a marketing message then has the message's unsubscribe link. `send` puts
-the same link in the `List-Unsubscribe` header. `layoutData()` with no
+`send` puts the link in the `List-Unsubscribe` header, and `layoutData` is
+given the same link, so the layout's footer has it. `layoutData()` with no
 argument is the layout of a transactional message, which has no unsubscribe
-link.
+link. The path in `unsubscribeUrl` is the route of the unsubscribe page in
+the app's `index.ts`, with the token in place of `:token`.
 
 A package that keeps its own list of readers needs no check of its own for
 unsubscribes or bounces: `send` returns `SendOutcome.Unsubscribed` or
@@ -679,7 +689,9 @@ email it is used in.
 ## Webhooks
 
 `@elements/email/router` has one route, `POST /sns`, which Amazon SNS posts
-to. "Routes" in "Integration" shows the line that mounts the router.
+to. The route is relative to the path the app mounts the router at, and the
+address to subscribe to the SNS topic is the app's URL, that path and
+`/sns`. "Routes" in "Integration" shows the line that mounts the router.
 
 The route has no session. It accepts a request only when all of these hold:
 
@@ -727,9 +739,16 @@ and a template, and the app routes it from a page of its own
 
 | Folder | Tag | Data type | Path in an app | What `load` checks |
 |---|---|---|---|---|
-| `pages/messages` | `<Messages>` | `MessagesData` | `<path>/messages` | `EmailAction.ReadLog`. Reads `status`, `q` and `page` from the query. |
-| `pages/suppressions` | `<Suppressions>` | `SuppressionsData` | `<path>/suppressions` | `EmailAction.ReadLog`. `canManage` is whether `ManageSuppressions` is allowed. |
-| `pages/unsubscribe` | `<Unsubscribe>` | `UnsubscribeData` | `<path>/unsubscribe/:token` | The signed token. No session. |
+| `pages/messages` | `<Messages>` | `MessagesData` | `/email/messages` | `EmailAction.ReadLog`. Reads `status`, `q` and `page` from the query. |
+| `pages/suppressions` | `<Suppressions>` | `SuppressionsData` | `/email/suppressions` | `EmailAction.ReadLog`. `canManage` is whether `ManageSuppressions` is allowed. |
+| `pages/unsubscribe` | `<Unsubscribe>` | `UnsubscribeData` | `/email/unsubscribe/:token` | The signed token. No session. |
+
+The paths in the table are examples: the app chooses each path, and the
+unsubscribe page's route ends in `:token`. No template takes `links`,
+because no page links to another page. The filter and the page links of a
+list are queries on the page the browser is on (`?status=sent&q=ada&page=2`),
+and after an address is added the suppressions page opens the path the
+browser is on again with no query.
 
 The messages page lists the log, newest first, 50 to a page, with a filter by
 state and by a part of the address. The suppressions page lists the addresses,

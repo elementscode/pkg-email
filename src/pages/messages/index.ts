@@ -1,18 +1,18 @@
 import { Request, Response } from "@elements/app";
-import { authorize, emailOptions } from "../../configure";
+import { authorize } from "../../configure";
 import { EmailAction, Message, MessageStatus } from "../../models";
 import { PAGE_SIZE, listMessages } from "../../services";
 
 /**
  * What the messages page shows. title is the page's title, for the app's
- * <title>. path is the email path from the app's config, and the links in
- * the page start with it. status and address are the filter that was asked
- * for, and status is "" for every state. total is the count of every
- * message that matches, and pageSize is the most rows a page holds.
+ * <title>. status and address are the filter that was asked for, and
+ * status is "" for every state. total is the count of every message that
+ * matches, and pageSize is the most rows a page holds. The page links to no
+ * other page: its filter and its page links are queries on the page the
+ * browser is on, so its template takes no links.
  */
 export interface MessagesData {
   title: string;
-  path: string;
   status: MessageStatus | "";
   address: string;
   messages: Message[];
@@ -55,7 +55,6 @@ export default function load(req: Request, res: Response): MessagesData {
 
   return {
     title: "Messages",
-    path: emailOptions().path,
     status: status ?? "",
     address,
     pageSize: PAGE_SIZE,

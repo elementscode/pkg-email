@@ -1,4 +1,3 @@
-import { getAppUrl } from "@elements/app";
 import { createHmac, timingSafeEqual } from "#crypto";
 import { NoSigningSecretError, emailOptions } from "./configure";
 import { UnsubscribeScope, normalizeAddress } from "./models";
@@ -22,7 +21,11 @@ function signature(payload: string): Buffer {
 /**
  * The token of an unsubscribe link: the address and the topic as base64url
  * JSON, a dot, and the HMAC-SHA256 of that text with the signing secret. It
- * has no end date, because a person may open an old message.
+ * has no end date, because a person may open an old message. A null topic
+ * is all marketing mail. The app makes the link itself: `getAppUrl()`, the
+ * path it routes the unsubscribe page at, a slash and this token, which the
+ * page reads from the route's `:token` parameter. A token holds only
+ * letters, digits, `-`, `_` and one dot, so it needs no encoding in a path.
  *
  * @server
  */
@@ -78,19 +81,4 @@ export function readToken(token: string | undefined | null): UnsubscribeScope | 
   } catch {
     return null;
   }
-}
-
-/**
- * The address of the unsubscribe page for an address and a topic. A null
- * topic is all marketing mail. A mail program posts to the same address to
- * unsubscribe in one click. The link starts with the `baseUrl` option, or
- * with the app's own URL when none was passed. The path of the page is the
- * `unsubscribePath` option, or `path` followed by "/unsubscribe".
- *
- * @server
- */
-export function unsubscribeUrl(scope: UnsubscribeScope): string {
-  const { baseUrl, path, unsubscribePath } = emailOptions();
-
-  return `${baseUrl ?? getAppUrl()}${unsubscribePath ?? `${path}/unsubscribe`}/${signToken(scope)}`;
 }

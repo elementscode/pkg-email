@@ -20,7 +20,8 @@ const STATUSES = [
    page they load opens at the list. */
 const LIST_ID = "email-messages-list";
 
-/* The address of a page of the log with the filter that is showing. */
+/* The link to a page of the log with the filter that is showing: a query
+   on the page the browser is on. */
 function pageUrl(data: MessagesData, page: number): string {
   const query = new URLSearchParams();
 
@@ -34,7 +35,7 @@ function pageUrl(data: MessagesData, page: number): string {
 
   query.set("page", String(page));
 
-  return `${data.path}/messages?${query.toString()}#${LIST_ID}`;
+  return `?${query.toString()}#${LIST_ID}`;
 }
 
 /** What is typed and chosen in the toolbar and not yet applied with Filter. */
@@ -116,7 +117,7 @@ function count(total: number): string {
     >
       <ToolbarForm
         slot="toolbar"
-        action={`${data.path}/messages#${LIST_ID}`}
+        action={`#${LIST_ID}`}
         label="Filter messages"
         summary={count(data.total)}
       >

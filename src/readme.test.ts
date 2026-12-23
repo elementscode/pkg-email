@@ -1,4 +1,4 @@
-import { equal, test } from "@elements/app";
+import { equal, getAppUrl, test } from "@elements/app";
 import * as email from "./index";
 import { MessageKind, SendOutcome } from "./models";
 import NewsletterEmail from "./testing/sample";
@@ -12,8 +12,6 @@ import NewsletterEmail from "./testing/sample";
 
 const config = {
   mail: {
-    path: "/b/email",
-    unsubscribePath: "/email/unsubscribe",
     signingSecret: "secret-one",
     brandName: "Services",
   },
@@ -46,19 +44,24 @@ interface Issue {
   subject: string;
 }
 
+/* The README's example of the unsubscribe link: the app's URL, the path
+   the app's index.ts routes the unsubscribe page at, and the signed token. */
+function unsubscribeUrl(address: string, topic: string | null): string {
+  return `${getAppUrl()}/email/unsubscribe/${email.signToken({ address, topic })}`;
+}
+
 /* The README's example of a marketing message. NewsletterEmail stands for
    an email template of the app with the attributes layout and name. */
 function sendIssue(issue: Issue, reader: Reader) {
-  const message = {
+  const link = unsubscribeUrl(reader.email, "newsletter");
+
+  return email.send({
     to: reader.email,
     kind: MessageKind.Marketing,
     topic: "newsletter",
-  };
-
-  return email.send({
-    ...message,
+    unsubscribeUrl: link,
     subject: issue.subject,
-    body: new NewsletterEmail({ layout: email.layoutData(message), name: reader.name }),
+    body: new NewsletterEmail({ layout: email.layoutData(link), name: reader.name }),
     userId: reader.id,
     idempotencyKey: `issue:${issue.id}:${reader.id}`,
   });
@@ -86,6 +89,11 @@ test("the readme's examples", () => {
 
     equal(sendIssue(issue, reader).outcome, SendOutcome.Sent);
     equal(sendIssue(issue, reader).outcome, SendOutcome.Duplicate);
+
+    /* The link's token names the reader and the topic. */
+    const token = unsubscribeUrl(reader.email, "newsletter").split("/").pop();
+
+    equal(email.readToken(token), { address: reader.email, topic: "newsletter" });
 
     email.configure({ signingSecret: "secret-one" });
   });

@@ -1,6 +1,6 @@
 import { test, equal } from "@elements/app";
 import { NoSigningSecretError, configure } from "./configure";
-import { readToken, signToken, unsubscribeUrl } from "./token";
+import { readToken, signToken } from "./token";
 
 async function errorOf(call: () => unknown): Promise<Error | null> {
   try {
@@ -93,24 +93,17 @@ test("token", () => {
     equal(readToken(token), scope);
   });
 
-  test("the unsubscribe link is the base URL, the path, and the token", () => {
-    configure({ signingSecret: "secret-one", baseUrl: "https://app.example.com/", path: "/mail" });
+  test("a token is one segment of a path: it reads back from a link an app made with it", () => {
+    configure({ signingSecret: "secret-one" });
 
-    const scope = { address: "ada@example.com", topic: "newsletter" };
+    const scope = { address: "ada+news@example.com", topic: "newsletter" };
+    const token = signToken(scope);
 
-    equal(unsubscribeUrl(scope), `https://app.example.com/mail/unsubscribe/${signToken(scope)}`);
-  });
+    /* An app joins its own URL, its own route and the token. */
+    const link = new URL(`https://app.example.com/t-unsubscribe/${token}`);
 
-  test("with an unsubscribePath, the unsubscribe link is the base URL, that path, and the token", () => {
-    configure({
-      signingSecret: "secret-one",
-      baseUrl: "https://app.example.com",
-      path: "/staff/mail",
-      unsubscribePath: "/mail/unsubscribe/",
-    });
-
-    const scope = { address: "ada@example.com", topic: "newsletter" };
-
-    equal(unsubscribeUrl(scope), `https://app.example.com/mail/unsubscribe/${signToken(scope)}`);
+    equal(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token), true);
+    equal(link.pathname, `/t-unsubscribe/${token}`);
+    equal(readToken(link.pathname.split("/").pop()), scope);
   });
 });

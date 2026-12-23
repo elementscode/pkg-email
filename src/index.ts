@@ -23,4 +23,4 @@ export {
   unsuppress,
 } from "./services";
 export { SnsMessage, verifySnsMessage } from "./sns";
-export { readToken, signToken, unsubscribeUrl } from "./token";
+export { readToken, signToken } from "./token";

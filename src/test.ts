@@ -63,8 +63,6 @@ const OPTIONS: EmailOptions = {
   configurationSet: "example-events",
   snsTopicArn: TOPIC_ARN,
   signingSecret: "secret-one",
-  baseUrl: "https://app.example.com",
-  path: "/email",
   brandName: "Example Co",
   accentColor: "#0f766e",
   postalAddress: "1 Example Street\nSpringfield",
@@ -136,11 +134,23 @@ function message(fields: Partial<OutgoingMessage> = {}): OutgoingMessage {
   };
 }
 
+/* The unsubscribe link an app makes for an address and a topic: its own
+   URL, the path it routes the unsubscribe page at, and the signed token.
+   No route of any app starts with "/t-". */
+function linkTo(address: string, topic: string | null): string {
+  return `https://app.example.com/t-unsubscribe/${signToken({ address, topic })}`;
+}
+
+/* A marketing message with the unsubscribe link of its address and topic. */
 function newsletter(fields: Partial<OutgoingMessage> = {}): OutgoingMessage {
+  const to = fields.to ?? "ada@example.com";
+  const topic = "topic" in fields ? fields.topic : "newsletter";
+
   return message({
     subject: "December news",
     kind: MessageKind.Marketing,
     topic: "newsletter",
+    unsubscribeUrl: linkTo(to, topic ?? null),
     ...fields,
   });
 }
@@ -438,6 +448,7 @@ test("email", () => {
         body: body("December news"),
         kind: "marketing",
         topic: "newsletter",
+        unsubscribeUrl: linkTo("ada@example.com", "newsletter"),
         idempotencyKey: "issue:12:ada",
       });
 
@@ -461,6 +472,21 @@ test("email", () => {
       equal(await errorOf(() => send(message({ topic: "News Letter" }))) instanceof ValidationError, true);
       equal(await errorOf(() => send(message({ kind: "other" as MessageKind }))) instanceof ValidationError, true);
       equal(listMessages().total, 0);
+    });
+
+    test("a marketing message with no unsubscribe link, or one that is not a whole address, throws and records nothing", async () => {
+      setUp();
+
+      const token = signToken({ address: "ada@example.com", topic: "newsletter" });
+
+      equal(await errorOf(() => send(newsletter({ unsubscribeUrl: undefined }))) instanceof ValidationError, true);
+      equal(await errorOf(() => send(newsletter({ unsubscribeUrl: " " }))) instanceof ValidationError, true);
+      equal(await errorOf(() => send(newsletter({ unsubscribeUrl: `/t-unsubscribe/${token}` }))) instanceof ValidationError, true);
+      equal(listMessages().total, 0);
+      equal(sent, []);
+
+      /* A transactional message needs none. */
+      equal(send(message()).outcome, SendOutcome.Sent);
     });
   });
 
@@ -500,21 +526,27 @@ test("email", () => {
 
       equal("List-Unsubscribe" in mail.headers, false);
       equal("List-Unsubscribe-Post" in mail.headers, false);
-      equal(layoutData(message()).unsubscribeUrl, null);
       equal(layoutData().unsubscribeUrl, null);
     });
 
-    test("a marketing message has one signed unsubscribe link, in its headers and in its layout", () => {
+    test("a transactional message that is given an unsubscribe link sends no List-Unsubscribe header", () => {
       setUp();
 
-      const fields = newsletter();
-      const mail = mailFor("id", fields);
+      const mail = mailFor("id", message({ unsubscribeUrl: linkTo("ada@example.com", null) }));
+
+      equal("List-Unsubscribe" in mail.headers, false);
+    });
+
+    test("a marketing message has the unsubscribe link the app gave, in its headers and in its layout", () => {
+      setUp();
+
       const token = signToken({ address: "ada@example.com", topic: "newsletter" });
-      const link = `https://app.example.com/email/unsubscribe/${token}`;
+      const link = `https://app.example.com/t-unsubscribe/${token}`;
+      const mail = mailFor("id", newsletter({ unsubscribeUrl: link }));
 
       equal(mail.headers["List-Unsubscribe"], `<${link}>`);
       equal(mail.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
-      equal(layoutData(fields).unsubscribeUrl, link);
+      equal(layoutData(link).unsubscribeUrl, link);
       equal(readToken(token), { address: "ada@example.com", topic: "newsletter" });
     });
 
@@ -562,19 +594,19 @@ test("email", () => {
       equal(html.includes("width='120'"), true);
     });
 
-    test("the layout of a marketing message has the unsubscribe link in its footer", () => {
+    test("the layout of a marketing message has the app's unsubscribe link in its footer, and no other link", () => {
       setUp();
 
-      const layout = layoutData(newsletter());
-      const html = mailHtml(new SampleEmail({ layout, name: "Ada" }));
+      const link = linkTo("ada@example.com", "newsletter");
+      const html = mailHtml(new SampleEmail({ layout: layoutData(link), name: "Ada" }));
 
-      equal(html.includes(`href='${layout.unsubscribeUrl}'`), true);
+      equal([...html.matchAll(/\shref=(['"])(.*?)\1/g)].map((each) => each[2]), [link]);
     });
 
     test("an app's header and footer take the place of the layout's, and the unsubscribe link stays", () => {
       setUp();
 
-      const layout = layoutData(newsletter());
+      const layout = layoutData(linkTo("ada@example.com", "newsletter"));
       const html = mailHtml(new SampleSlotsEmail({ layout }));
 
       equal(html.includes("A header of the app"), true);
@@ -1308,7 +1340,7 @@ test("email", () => {
 
   test("pages", () => {
     test("the messages page's load reads the state, the address and the page from the query", () => {
-      setUp({ path: "/mail" });
+      setUp();
 
       sendNow(message({ to: "ada@example.com" }));
       suppress("bob@example.org");
@@ -1319,7 +1351,6 @@ test("email", () => {
       const unknown = loadMessages(request({ query: { status: "nonsense", page: "x" } }), response());
 
       equal(all.title, "Messages");
-      equal(all.path, "/mail");
       equal(all.total, 2);
       equal(all.status, "");
       equal(sentOnly.status, MessageStatus.Sent);
@@ -1341,7 +1372,31 @@ test("email", () => {
       equal(page.includes("ada@example.com"), true);
       equal(page.includes("Your receipt"), true);
       equal(page.includes(">Sent<"), true);
-      equal(page.includes("action='/email/messages#email-messages-list'"), true);
+      equal(page.includes("action='#email-messages-list'"), true);
+    });
+
+    test("no page renders a link to another page: a filter and a page link are queries on the same page", () => {
+      setUp();
+
+      for (let n = 0; n <= PAGE_SIZE; n += 1) {
+        sendNow(message({ to: `person${n}@example.com` }));
+        suppress(`gone${n}@example.org`);
+      }
+
+      const token = signToken({ address: "ada@example.com", topic: "newsletter" });
+
+      const pages = [
+        new MessagesPage({ data: loadMessages(request({ query: { q: "person" } }), response()) }).toHtml(),
+        new SuppressionsPage({ data: loadSuppressions(request(), response()) }).toHtml(),
+        new UnsubscribePage({ data: loadUnsubscribe(request({ token }), response()) }).toHtml(),
+      ];
+
+      /* The value of every href and action attribute of the three pages. */
+      const targets = [...pages.join("").matchAll(/\s(?:href|action)=(['"])(.*?)\1/g)].map((each) => each[2]);
+
+      equal(targets.includes("?q=person&amp;page=2#email-messages-list"), true);
+      equal(targets.includes("?page=2#email-suppressions-list"), true);
+      equal(targets.filter((each) => !each.startsWith("?") && !each.startsWith("#")), []);
     });
 
     test("the messages page of an empty log says there are no messages", () => {
@@ -1360,7 +1415,6 @@ test("email", () => {
       const data = loadSuppressions(request(), response());
 
       equal(data.title, "Suppressions");
-      equal(data.path, "/email");
       equal(data.canManage, false);
       equal(data.suppressions.map((each) => each.address), ["ada@example.com"]);
       equal(data.total, 1);

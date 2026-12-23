@@ -1,7 +1,6 @@
 import { NotFoundError, Sql, ValidationError, db, email, sql } from "@elements/app";
 import {
   BounceKind,
-  LinkScope,
   Message,
   MessageFilter,
   MessageKind,
@@ -20,7 +19,7 @@ import {
   VENDOR,
   normalizeAddress,
 } from "./models";
-import { mailFor } from "./outgoing";
+import { linkFor, mailFor } from "./outgoing";
 
 /* The columns of each table that its model holds, in one place so every
    query of a table returns the same row. */
@@ -424,10 +423,14 @@ function validate(message: OutgoingMessage): void {
   if (message.topic !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(message.topic)) {
     throw new ValidationError("@elements/email: a topic is lower case letters, digits and dashes, such as \"newsletter\".");
   }
+
+  // A marketing message with no unsubscribe link throws here, before a row
+  // is written.
+  linkFor(message);
 }
 
 /* Why a message is not sent to its address now, or null when it is. */
-function refusal(message: LinkScope): SendOutcome | null {
+function refusal(message: Pick<OutgoingMessage, "to" | "kind" | "topic">): SendOutcome | null {
   if (isSuppressed(message.to)) {
     return SendOutcome.Suppressed;
   }
@@ -460,6 +463,10 @@ function refusal(message: LinkScope): SendOutcome | null {
  * - A marketing message to an address that has unsubscribed from its topic
  *   or from all marketing mail is recorded as unsubscribed and returns
  *   `SendOutcome.Unsubscribed`.
+ * - A marketing message carries `unsubscribeUrl`, the link the app built
+ *   from `getAppUrl()`, its unsubscribe route and `signToken()`. It is
+ *   sent in the List-Unsubscribe header. Without one, `send` throws a
+ *   `ValidationError` and records nothing.
  * - Any other message is given to `email()` with the headers of
  *   `headersFor`, and recorded as sent, with `SendOutcome.Sent`.
  * - When `email()` throws, the message is recorded as failed with the

@@ -25,22 +25,8 @@ export interface EmailOptions {
    */
   snsTopicArn?: string | null;
 
-  /** The secret that signs unsubscribe links. `configure` throws `NoSigningSecretError` without one. */
+  /** The secret that signs the token of an unsubscribe link. `configure` throws `NoSigningSecretError` without one. */
   signingSecret?: string | null;
-
-  /** The app's public address, such as "https://example.com", with no path. Unsubscribe links start with it. */
-  baseUrl?: string | null;
-
-  /** The path the app routes the email pages under. Links in the pages start with it. */
-  path?: string;
-
-  /**
-   * The path the app routes the unsubscribe page at, with no token, such as
-   * "/email/unsubscribe". Unsubscribe links are the base URL, this path and
-   * the token. An app passes it when its staff pages are under a path only
-   * signed in people can open. Null is `path` followed by "/unsubscribe".
-   */
-  unsubscribePath?: string | null;
 
   /** The name in the header and the footer of every message. */
   brandName?: string;
@@ -109,9 +95,6 @@ const DEFAULTS: Required<EmailOptions> = {
   configurationSet: null,
   snsTopicArn: null,
   signingSecret: null,
-  baseUrl: null,
-  path: "/email",
-  unsubscribePath: null,
   brandName: "",
   logoUrl: null,
   logoWidth: 140,
@@ -139,7 +122,7 @@ function blankToNull(value: string | null | undefined): string | null {
  * run. An accent color that is not six hex digits after a # throws,
  * because the color is written into the style of every message. A missing
  * `signingSecret` throws `NoSigningSecretError`, because every marketing
- * message has an unsubscribe link the secret signs. A call that throws
+ * message has an unsubscribe link whose token the secret signs. A call that throws
  * leaves the options and hooks of the call before it.
  *
  * @server
@@ -161,10 +144,8 @@ export function configure(opts?: EmailOptions, fns?: EmailHooks): void {
   next.configurationSet = blankToNull(next.configurationSet);
   next.snsTopicArn = blankToNull(next.snsTopicArn);
   next.signingSecret = blankToNull(next.signingSecret);
-  next.baseUrl = blankToNull(next.baseUrl)?.replace(/\/+$/, "") ?? null;
   next.logoUrl = blankToNull(next.logoUrl);
   next.postalAddress = blankToNull(next.postalAddress);
-  next.unsubscribePath = blankToNull(next.unsubscribePath)?.replace(/\/+$/, "") ?? null;
 
   options = next;
   hooks = { ...fns };
