@@ -1,0 +1,241 @@
+-- create email
+--
+-- A record of every message an app sends, the addresses mail must not go to,
+-- and who has unsubscribed from what. The subject of a message is kept and
+-- its body is not. vendor is the name of the mail service, 'ses' for Amazon
+-- SES, and vendorId is the message's id there.
+--
+-- Every statement can run twice without error, and names only the email
+-- schema.
+
+create schema if not exists email;
+
+-- Why a message is sent.
+--
+--   transactional  an answer to something the person did: a password reset,
+--                  a receipt. It is sent whatever the person has unsubscribed from.
+--   marketing      everything else. It carries an unsubscribe link and is
+--                  not sent to an address that has unsubscribed.
+do $$
+begin
+  create type email.messageKind as enum ('transactional', 'marketing');
+exception
+  when duplicate_object then null;
+end;
+$$;
+
+-- The states of a message.
+--
+--   queued         it is recorded and a job will send it
+--   sent           the mail service accepted it
+--   delivered      the recipient's mail server accepted it
+--   bounced        the recipient's mail server refused it
+--   complained     the recipient marked it as spam
+--   failed         the mail service refused it or could not be reached
+--   suppressed     it was not sent, because the address is on the suppression list
+--   unsubscribed   it was not sent, because the address has unsubscribed
+--   notConfigured  it was not sent, because the app's email.live is false.
+--                  Elements wrote it to the server log.
+do $$
+begin
+  create type email.messageStatus as enum (
+    'queued',
+    'sent',
+    'delivered',
+    'bounced',
+    'complained',
+    'failed',
+    'suppressed',
+    'unsubscribed',
+    'notConfigured'
+  );
+exception
+  when duplicate_object then null;
+end;
+$$;
+
+-- The kinds of bounce, in this package's own words.
+--
+--   permanent     the address does not exist or refuses all mail
+--   transient     the mailbox is full or the server was busy
+--   undetermined  the mail service could not tell
+do $$
+begin
+  create type email.bounceKind as enum ('permanent', 'transient', 'undetermined');
+exception
+  when duplicate_object then null;
+end;
+$$;
+
+-- Why an address is on the suppression list.
+--
+--   bounce     a message to it bounced permanently
+--   complaint  the recipient marked a message as spam
+--   manual     a person or the app added it
+do $$
+begin
+  create type email.suppressionReason as enum ('bounce', 'complaint', 'manual');
+exception
+  when duplicate_object then null;
+end;
+$$;
+
+-- Whether an address takes marketing mail.
+do $$
+begin
+  create type email.subscriptionStatus as enum ('subscribed', 'unsubscribed');
+exception
+  when duplicate_object then null;
+end;
+$$;
+
+create or replace function email.touchUpdatedAt()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updatedAt = now();
+  return new;
+end;
+$$;
+
+-- One row per message to one address. createdAt is when it was queued.
+create table if not exists email.messages (
+  id uuid primary key default uuidGenerateV7(),
+  createdAt timestamptz not null default now(),
+  updatedAt timestamptz not null default now(),
+
+  -- The recipient, in lower case.
+  address text not null check (address <> '' and address = lower(address)),
+
+  -- The id of the app's user the message is for, such as identity.users.id.
+  -- The app fills it. It has no foreign key, because the users table
+  -- belongs to another package. null for a message to no user.
+  userId uuid,
+  subject text not null check (subject <> ''),
+  kind email.messageKind not null,
+
+  -- A short key the sender defines, such as 'newsletter'. null for none.
+  topic text check (topic <> ''),
+
+  -- The sender's key for this message. A second send with the same key
+  -- returns this row and sends nothing.
+  idempotencyKey text not null check (idempotencyKey <> ''),
+
+  -- When the message reached each state. null for a state it never reached.
+  sentAt timestamptz,
+  deliveredAt timestamptz,
+  bouncedAt timestamptz,
+  complainedAt timestamptz,
+  failedAt timestamptz,
+  suppressedAt timestamptz,
+  unsubscribedAt timestamptz,
+  notConfiguredAt timestamptz,
+
+  -- The state is not written. It is the furthest state the message has a
+  -- time for, so it cannot disagree with the times.
+  status email.messageStatus not null generated always as (
+    case
+      when complainedAt is not null then 'complained'::email.messageStatus
+      when bouncedAt is not null then 'bounced'::email.messageStatus
+      when deliveredAt is not null then 'delivered'::email.messageStatus
+      when sentAt is not null then 'sent'::email.messageStatus
+      when notConfiguredAt is not null then 'notConfigured'::email.messageStatus
+      when failedAt is not null then 'failed'::email.messageStatus
+      when suppressedAt is not null then 'suppressed'::email.messageStatus
+      when unsubscribedAt is not null then 'unsubscribed'::email.messageStatus
+      else 'queued'::email.messageStatus
+    end
+  ) stored,
+
+  -- null unless the message bounced.
+  bounceKind email.bounceKind,
+
+  -- What the mail service or the recipient's server said when the message
+  -- failed or bounced. null when nothing was said.
+  error text check (error <> ''),
+  vendor text check (vendor <> ''),
+  vendorId text check (vendorId <> ''),
+
+  constraint messagesVendorPair check ((vendor is null) = (vendorId is null)),
+  constraint messagesBounceKind check ((bouncedAt is null) = (bounceKind is null))
+);
+
+create unique index if not exists messagesIdempotencyKey
+  on email.messages (idempotencyKey);
+
+create unique index if not exists messagesVendor
+  on email.messages (vendor, vendorId)
+  where vendorId is not null;
+
+create index if not exists messagesAddress on email.messages (address);
+
+create index if not exists messagesStatus on email.messages (status);
+
+create index if not exists messagesUserId
+  on email.messages (userId)
+  where userId is not null;
+
+create or replace trigger messagesTouchUpdatedAt
+  before update on email.messages
+  for each row execute function email.touchUpdatedAt();
+
+-- The addresses no mail is sent to. An address has one row. A row a person
+-- removed keeps its history and has removedAt set, and mail is sent to the
+-- address again.
+create table if not exists email.suppressions (
+  id uuid primary key default uuidGenerateV7(),
+  createdAt timestamptz not null default now(),
+  updatedAt timestamptz not null default now(),
+  address text not null check (address <> '' and address = lower(address)),
+  reason email.suppressionReason not null,
+
+  -- The message whose bounce or complaint added the address. null for an
+  -- address added by hand, or when the message is not in this database.
+  messageId uuid references email.messages (id) on delete set null,
+  suppressedAt timestamptz not null default now(),
+
+  -- When a person took the address off the list, and why they said so.
+  removedAt timestamptz,
+  removedReason text check (removedReason <> ''),
+
+  constraint suppressionsRemovedPair check ((removedAt is null) = (removedReason is null))
+);
+
+create unique index if not exists suppressionsAddress
+  on email.suppressions (address);
+
+create index if not exists suppressionsMessageId on email.suppressions (messageId);
+
+create index if not exists suppressionsSuppressedAt on email.suppressions (suppressedAt);
+
+create or replace trigger suppressionsTouchUpdatedAt
+  before update on email.suppressions
+  for each row execute function email.touchUpdatedAt();
+
+-- What an address has said about marketing mail. A row with a topic is the
+-- address's answer for that topic. A row with a null topic is its answer for
+-- all marketing mail. An address with no row has never unsubscribed.
+create table if not exists email.subscriptions (
+  id uuid primary key default uuidGenerateV7(),
+  createdAt timestamptz not null default now(),
+  updatedAt timestamptz not null default now(),
+  address text not null check (address <> '' and address = lower(address)),
+  topic text check (topic <> ''),
+  status email.subscriptionStatus not null,
+
+  -- When the address last changed its answer.
+  changedAt timestamptz not null default now()
+);
+
+create unique index if not exists subscriptionsAddressTopic
+  on email.subscriptions (address, topic)
+  where topic is not null;
+
+create unique index if not exists subscriptionsAddressAll
+  on email.subscriptions (address)
+  where topic is null;
+
+create or replace trigger subscriptionsTouchUpdatedAt
+  before update on email.subscriptions
+  for each row execute function email.touchUpdatedAt();
