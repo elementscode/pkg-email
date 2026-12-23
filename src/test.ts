@@ -896,6 +896,47 @@ test("email", () => {
       equal(findMessage(row.id)?.error, "Amazon SES rejected the message: Bad content");
     });
 
+    test("a reject of a message Amazon SES had accepted marks it failed with the reason", async () => {
+      setUp();
+
+      const row = sendNow(message());
+
+      equal(row.status, MessageStatus.Sent);
+
+      await handleEvent({
+        eventType: "Reject",
+        mail: { messageId: "ses-10", tags: tags(row.id) },
+        reject: { reason: "Bad content" },
+      });
+
+      const after = findMessage(row.id);
+
+      equal(after?.status, MessageStatus.Failed);
+      equal(after?.error, "Amazon SES rejected the message: Bad content");
+      equal(after?.sentAt instanceof Date, true);
+      equal(listMessages({ status: MessageStatus.Failed }).messages.some((each) => each.id === row.id), true);
+      equal(listMessages({ status: MessageStatus.Sent }).messages.some((each) => each.id === row.id), false);
+    });
+
+    test("a rejected message is not sent again when its job runs a second time", async () => {
+      const sent = setUp();
+
+      const fields = message();
+      const row = sendNow(fields);
+
+      await handleEvent({
+        eventType: "Reject",
+        mail: { messageId: "ses-11", tags: tags(row.id) },
+        reject: { reason: "Bad content" },
+      });
+
+      const again = deliver(row.id, fields.html, fields.text);
+
+      equal(sent.length, 1);
+      equal(again.status, MessageStatus.Failed);
+      equal(again.error, "Amazon SES rejected the message: Bad content");
+    });
+
     test("a send, an open and a click record nothing", async () => {
       setUp();
 

@@ -133,15 +133,18 @@ create table if not exists email.messages (
   notConfiguredAt timestamptz,
 
   -- The state is not written. It is the furthest state the message has a
-  -- time for, so it cannot disagree with the times.
+  -- time for, so it cannot disagree with the times. failedAt is tested
+  -- before sentAt, because the mail service can accept a message and reject
+  -- it afterwards: the message then has both times and it failed. A send
+  -- that succeeds after a failure sets failedAt to null.
   status email.messageStatus not null generated always as (
     case
       when complainedAt is not null then 'complained'::email.messageStatus
       when bouncedAt is not null then 'bounced'::email.messageStatus
       when deliveredAt is not null then 'delivered'::email.messageStatus
+      when failedAt is not null then 'failed'::email.messageStatus
       when sentAt is not null then 'sent'::email.messageStatus
       when notConfiguredAt is not null then 'notConfigured'::email.messageStatus
-      when failedAt is not null then 'failed'::email.messageStatus
       when suppressedAt is not null then 'suppressed'::email.messageStatus
       when unsubscribedAt is not null then 'unsubscribed'::email.messageStatus
       else 'queued'::email.messageStatus
@@ -160,6 +163,24 @@ create table if not exists email.messages (
   constraint messagesVendorPair check ((vendor is null) = (vendorId is null)),
   constraint messagesBounceKind check ((bouncedAt is null) = (bounceKind is null))
 );
+
+-- create table does nothing in a database that already has the table, so
+-- the state's expression is set here too. In a new database this statement
+-- sets the expression the table was created with.
+alter table email.messages
+  alter column status set expression as (
+    case
+      when complainedAt is not null then 'complained'::email.messageStatus
+      when bouncedAt is not null then 'bounced'::email.messageStatus
+      when deliveredAt is not null then 'delivered'::email.messageStatus
+      when failedAt is not null then 'failed'::email.messageStatus
+      when sentAt is not null then 'sent'::email.messageStatus
+      when notConfiguredAt is not null then 'notConfigured'::email.messageStatus
+      when suppressedAt is not null then 'suppressed'::email.messageStatus
+      when unsubscribedAt is not null then 'unsubscribed'::email.messageStatus
+      else 'queued'::email.messageStatus
+    end
+  );
 
 create unique index if not exists messagesIdempotencyKey
   on email.messages (idempotencyKey);

@@ -551,6 +551,7 @@ function transmit(email: Email): void {
  *
  * - A message that is not queued or failed was dealt with before, and its
  *   row is returned with nothing sent, so a job that runs twice sends once.
+ *   So is a message the mail service accepted and then rejected.
  * - The suppression list and the subscriptions are read again, because a
  *   bounce or an unsubscribe can arrive between `send` and the job.
  * - With `isConfigured()` false, the message is given to Elements, which
@@ -567,7 +568,9 @@ export function deliver(messageId: string, html: string, text: string): Message 
     throw new NotFoundError(`@elements/email: no message has the id ${messageId}.`);
   }
 
-  if (row.status !== MessageStatus.Queued && row.status !== MessageStatus.Failed) {
+  // A failed message is sent again only when the mail service never
+  // accepted it. One that was accepted and then rejected has a sentAt.
+  if ((row.status !== MessageStatus.Queued && row.status !== MessageStatus.Failed) || row.sentAt !== null) {
     return row;
   }
 

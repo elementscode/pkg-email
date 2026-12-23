@@ -54,8 +54,11 @@ job's row after 30 days (`elements man jobs`, "Retention").
 until the message reaches that state. `status` is not written: Postgres
 computes it from the times, so the two cannot disagree. A message has the
 first state in this list that it has a time for: `complained`, `bounced`,
-`delivered`, `sent`, `notConfigured`, `failed`, `suppressed`, `unsubscribed`,
-and `queued` when it has none.
+`delivered`, `failed`, `sent`, `notConfigured`, `suppressed`, `unsubscribed`,
+and `queued` when it has none. `failed` is before `sent` because Amazon SES
+can accept a message and reject it afterwards. That message has a `sentAt` and
+a `failedAt`, its state is `failed`, and `error` holds the reason Amazon SES
+gave. The job does not send it again.
 
 Every address is stored trimmed and in lower case, and a check constraint
 refuses any other form.
@@ -375,7 +378,7 @@ holds one Amazon SES event:
 | Bounce, `Permanent` | `bouncedAt`, `bounceKind` `permanent`, the recipient server's answer in `error`. The address is added to `email.suppressions` with the reason `bounce`. `onBounced` is called. |
 | Bounce, `Transient` or `Undetermined` | `bouncedAt` and `bounceKind`. The address is not suppressed. `onBounced` is called with `suppressed` false. |
 | Complaint | `complainedAt`. The address is added to `email.suppressions` with the reason `complaint`. `onComplained` is called. |
-| Reject | `failedAt` and the reason in `error`. |
+| Reject | `failedAt` and the reason in `error`. The message's state is `failed`, also when Amazon SES had accepted it first. |
 | Send, Open, Click, Rendering Failure, DeliveryDelay, Subscription | Nothing. |
 
 An event type or a bounce type that Amazon SES does not document throws, and
