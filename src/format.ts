@@ -34,7 +34,6 @@ export function statusLook(status: MessageStatus): BadgeVariant {
 
     case MessageStatus.Suppressed:
     case MessageStatus.Unsubscribed:
-    case MessageStatus.NotConfigured:
       return "warning";
 
     default:

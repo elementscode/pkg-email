@@ -1,6 +1,6 @@
 import { test, equal } from "@elements/app";
-import { configure } from "./configure";
-import { NoSigningSecretError, readToken, signToken, unsubscribeUrl } from "./token";
+import { NoSigningSecretError, configure } from "./configure";
+import { readToken, signToken, unsubscribeUrl } from "./token";
 
 async function errorOf(call: () => unknown): Promise<Error | null> {
   try {
@@ -81,13 +81,16 @@ test("token", () => {
     equal(readToken("a.b.c"), null);
   });
 
-  test("with no signing secret, a token is neither made nor read", async () => {
-    configure();
+  test("with no signing secret, configure throws and the secret before it still signs", async () => {
+    configure({ signingSecret: "secret-one" });
 
     const scope = { address: "ada@example.com", topic: null };
+    const token = signToken(scope);
 
-    equal(await errorOf(() => signToken(scope)) instanceof NoSigningSecretError, true);
-    equal(await errorOf(() => readToken("a.b")) instanceof NoSigningSecretError, true);
+    equal(await errorOf(() => configure()) instanceof NoSigningSecretError, true);
+    equal(await errorOf(() => configure({ signingSecret: "" })) instanceof NoSigningSecretError, true);
+    equal(signToken(scope), token);
+    equal(readToken(token), scope);
   });
 
   test("the unsubscribe link is the base URL, the path, and the token", () => {

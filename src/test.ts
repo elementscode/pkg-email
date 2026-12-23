@@ -1,6 +1,6 @@
 import { Email, NotFoundError, Request, Response, ValidationError, db, test, equal } from "@elements/app";
 import { createSign, generateKeyPairSync } from "#crypto";
-import { EmailHooks, EmailOptions, authorize, configure, isConfigured } from "./configure";
+import { EmailHooks, EmailOptions, NoSigningSecretError, authorize, configure, emailOptions } from "./configure";
 import { WebhookOutcome, handleEvent, receiveNotification } from "./events";
 import {
   BounceEvent,
@@ -14,7 +14,6 @@ import {
   SubscriptionStatus,
   SuppressionReason,
   VENDOR,
-  statusName,
 } from "./models";
 import loadMessages from "./pages/messages";
 import { Messages as MessagesPage } from "./pages/messages/template";
@@ -45,7 +44,7 @@ import {
   unsuppress,
 } from "./services";
 import { SnsMessage, forgetCertificates, stringToSign } from "./sns";
-import { NoSigningSecretError, readToken, signToken } from "./token";
+import { readToken, signToken } from "./token";
 import { EventKind, bounceKindOf, eventKindOf } from "./words";
 
 /* Every address, id and key here is invented. Amazon SES is never called:
@@ -57,7 +56,6 @@ const ADA = "0193e4a0-0000-7000-8000-000000000001";
 const TOPIC_ARN = "arn:aws:sns:us-east-1:123456789012:mail-events";
 
 const OPTIONS: EmailOptions = {
-  live: true,
   fromAddress: "hello@example.com",
   fromName: "Example Co",
   configurationSet: "example-events",
@@ -253,18 +251,25 @@ function words(html: string): string {
    share what configure() sets. */
 test("email", () => {
   test("configure", () => {
-    test("isConfigured is the live option, and false when none was passed", () => {
-      configure();
-      equal(isConfigured(), false);
+    test("with no signing secret, configure throws an error that names the option and keeps the options before it", async () => {
+      configure({ ...OPTIONS, brandName: "Before" });
 
-      configure({ live: true });
-      equal(isConfigured(), true);
+      const none = await errorOf(() => configure());
+      const blank = await errorOf(() => configure({ ...OPTIONS, signingSecret: " " }));
+      const nothing = await errorOf(() => configure({ ...OPTIONS, signingSecret: null }));
+
+      equal(none instanceof NoSigningSecretError, true);
+      equal(blank instanceof NoSigningSecretError, true);
+      equal(nothing instanceof NoSigningSecretError, true);
+      equal(none?.message.includes("signingSecret"), true);
+      equal(emailOptions().brandName, "Before");
+      equal(emailOptions().signingSecret, "secret-one");
     });
 
     test("an accent color that is not six hex digits after a # throws", async () => {
-      equal(await errorOf(() => configure({ accentColor: "red" })) instanceof ValidationError, true);
-      equal(await errorOf(() => configure({ accentColor: "#fff; } body { display: none" })) instanceof ValidationError, true);
-      equal(await errorOf(() => configure({ accentColor: "#0F766E" })), null);
+      equal(await errorOf(() => configure({ ...OPTIONS, accentColor: "red" })) instanceof ValidationError, true);
+      equal(await errorOf(() => configure({ ...OPTIONS, accentColor: "#fff; } body { display: none" })) instanceof ValidationError, true);
+      equal(await errorOf(() => configure({ ...OPTIONS, accentColor: "#0F766E" })), null);
     });
   });
 
@@ -429,14 +434,6 @@ test("email", () => {
       equal(await errorOf(() => send(message({ topic: "News Letter" }))) instanceof ValidationError, true);
       equal(await errorOf(() => send(message({ kind: "other" as MessageKind }))) instanceof ValidationError, true);
       equal(listMessages().total, 0);
-    });
-
-    test("with no signing secret, a marketing message throws and a transactional one is queued", async () => {
-      setUp({ signingSecret: null });
-
-      equal(await errorOf(() => send(newsletter())) instanceof NoSigningSecretError, true);
-      equal(listMessages().total, 0);
-      equal(send(message()).outcome, SendOutcome.Queued);
     });
   });
 
@@ -621,25 +618,15 @@ test("email", () => {
       equal(sent.length, 1);
     });
 
-    test("with live false, the message is given to the transport and recorded as not configured", () => {
-      const sent = setUp({ live: false });
+    test("with no transport hook, the message is given to Elements and recorded as sent", () => {
+      // email.live is false in this package's config.jsoc, so Elements
+      // writes the message to the log in place of sending it.
+      configure({ ...OPTIONS });
 
       const row = sendNow(message());
 
-      equal(isConfigured(), false);
-      equal(row.status, MessageStatus.NotConfigured);
-      equal(row.notConfiguredAt instanceof Date, true);
-      equal(row.sentAt, null);
-      equal(sent.length, 1);
-      equal(statusName(row.status), "Not sent");
-    });
-
-    test("with live false and no transport hook, Elements logs the message and nothing throws", () => {
-      configure({ ...OPTIONS, live: false });
-
-      const row = sendNow(message());
-
-      equal(row.status, MessageStatus.NotConfigured);
+      equal(row.status, MessageStatus.Sent);
+      equal(row.sentAt instanceof Date, true);
     });
 
     test("an id no message has throws a not-found error", async () => {
@@ -1332,7 +1319,6 @@ test("email", () => {
 
       equal(all.title, "Messages");
       equal(all.path, "/mail");
-      equal(all.configured, true);
       equal(all.total, 2);
       equal(all.status, "");
       equal(sentOnly.status, MessageStatus.Sent);
@@ -1343,8 +1329,8 @@ test("email", () => {
       equal(unknown.page, 1);
     });
 
-    test("the messages page shows each message's address, subject and state, and says when email is not live", () => {
-      setUp({ live: false });
+    test("the messages page shows each message's address, subject and state", () => {
+      setUp();
 
       sendNow(message({ subject: "Your receipt" }));
 
@@ -1352,8 +1338,7 @@ test("email", () => {
 
       equal(page.includes("ada@example.com"), true);
       equal(page.includes("Your receipt"), true);
-      equal(page.includes("Not sent"), true);
-      equal(page.includes("Email is not live."), true);
+      equal(page.includes(">Sent<"), true);
       equal(page.includes("action='/email/messages'"), true);
     });
 
@@ -1363,7 +1348,6 @@ test("email", () => {
       const page = words(new MessagesPage({ data: loadMessages(request(), response()) }).toHtml());
 
       equal(page.includes("No messages."), true);
-      equal(page.includes("Email is not live."), false);
     });
 
     test("the suppressions page's load lists the addresses and says whether the session may manage them", () => {

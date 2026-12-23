@@ -29,7 +29,6 @@ export enum MessageStatus {
   Failed = "failed",
   Suppressed = "suppressed",
   Unsubscribed = "unsubscribed",
-  NotConfigured = "notConfigured",
 }
 
 /** The kinds of bounce. Only a permanent bounce suppresses the address. */
@@ -119,7 +118,6 @@ export interface Message {
   failedAt: Date | null;
   suppressedAt: Date | null;
   unsubscribedAt: Date | null;
-  notConfiguredAt: Date | null;
   bounceKind: BounceKind | null;
   error: string | null;
   vendor: string | null;
@@ -218,7 +216,6 @@ const STATUS_NAMES: Record<MessageStatus, string> = {
   [MessageStatus.Failed]: "Failed",
   [MessageStatus.Suppressed]: "Suppressed",
   [MessageStatus.Unsubscribed]: "Unsubscribed",
-  [MessageStatus.NotConfigured]: "Not sent",
 };
 
 /** The name of a message's state, as the pages show it. */

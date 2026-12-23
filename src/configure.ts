@@ -6,13 +6,6 @@ import { BounceEvent, ComplaintEvent, EmailAction } from "./models";
  * or built from other sections of it.
  */
 export interface EmailOptions {
-  /**
-   * Whether the app sends real mail: the app's own `config.email.live`.
-   * When it is false, a message is recorded as not sent and Elements writes
-   * it to the server log.
-   */
-  live?: boolean;
-
   /** The address mail is from. null uses `email.from` of the app's config. */
   fromAddress?: string | null;
 
@@ -32,7 +25,7 @@ export interface EmailOptions {
    */
   snsTopicArn?: string | null;
 
-  /** The secret that signs unsubscribe links. Marketing mail is refused without one. */
+  /** The secret that signs unsubscribe links. `configure` throws `NoSigningSecretError` without one. */
   signingSecret?: string | null;
 
   /** The app's public address, such as "https://example.com", with no path. Unsubscribe links start with it. */
@@ -103,8 +96,19 @@ export interface EmailHooks {
   fetch?: (url: string) => Promise<string>;
 }
 
+/**
+ * No `signingSecret` was passed to `configure`, so an unsubscribe link can
+ * be neither made nor read. `configure` throws it, so an app with no secret
+ * fails when it starts and not when it sends a marketing message.
+ */
+export class NoSigningSecretError extends Error {
+  constructor() {
+    super("@elements/email: the signingSecret option is missing. Pass signingSecret to email.configure().");
+    this.name = "NoSigningSecretError";
+  }
+}
+
 const DEFAULTS: Required<EmailOptions> = {
-  live: false,
   fromAddress: null,
   fromName: null,
   replyTo: null,
@@ -139,7 +143,10 @@ function blankToNull(value: string | null | undefined): string | null {
  * Sets the email options and hooks. Call it in the app's
  * setup/packages.ts, which the web server, the job worker and tests all
  * run. An accent color that is not six hex digits after a # throws,
- * because the color is written into the style of every message.
+ * because the color is written into the style of every message. A missing
+ * `signingSecret` throws `NoSigningSecretError`, because every marketing
+ * message has an unsubscribe link the secret signs. A call that throws
+ * leaves the options and hooks of the call before it.
  *
  * @server
  */
@@ -148,6 +155,10 @@ export function configure(opts?: EmailOptions, fns?: EmailHooks): void {
 
   if (!/^#[0-9a-fA-F]{6}$/.test(next.accentColor)) {
     throw new ValidationError("@elements/email: accentColor is six hex digits after a #, such as #2563eb.");
+  }
+
+  if (blankToNull(next.signingSecret) === null) {
+    throw new NoSigningSecretError();
   }
 
   next.fromAddress = blankToNull(next.fromAddress);
@@ -173,17 +184,6 @@ export function emailOptions(): Required<EmailOptions> {
 /** @server */
 export function emailHooks(): EmailHooks {
   return hooks;
-}
-
-/**
- * Whether the app sends real mail: whether `live` was passed as true. When
- * it is false, `send` still records each message, and Elements writes the
- * message to the server log in place of sending it.
- *
- * @server
- */
-export function isConfigured(): boolean {
-  return options.live;
 }
 
 /**

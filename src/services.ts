@@ -1,5 +1,5 @@
 import { Email, NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
-import { emailHooks, isConfigured, settle } from "./configure";
+import { emailHooks, settle } from "./configure";
 import { SendEmailJob } from "./jobs/send-email";
 import {
   BounceKind,
@@ -21,7 +21,7 @@ import {
   VENDOR,
   normalizeAddress,
 } from "./models";
-import { linkFor, renderEmail } from "./render";
+import { renderEmail } from "./render";
 
 /* The columns of each table that its model holds, in one place so every
    query of a table returns the same row. */
@@ -42,7 +42,6 @@ const MESSAGE: Sql = sql`
   failedAt,
   suppressedAt,
   unsubscribedAt,
-  notConfiguredAt,
   bounceKind,
   error,
   vendor,
@@ -463,10 +462,6 @@ function refusal(message: Pick<OutgoingMessage, "to" | "kind" | "topic">): SendO
 export function send(message: OutgoingMessage): SendResult {
   validate(message);
 
-  // The unsubscribe link is made now, so a marketing message with no
-  // signing secret throws here, in the caller, and not later in the job.
-  linkFor(message);
-
   return db.tx(() => {
     const row = db.query<Message>`
       insert into email.messages (
@@ -530,8 +525,10 @@ function markRefused(id: string, outcome: SendOutcome): Message {
 }
 
 /* Hands a laid out message to the transport: the app's `transport` hook
-   when one was passed, else Elements' own mail server. The hook is waited
-   for, so a transport that fails after a wait is recorded as a failure. */
+   when one was passed, else Elements' `send()`. Elements sends the message
+   over SMTP, or writes it to the server log when the app's `email.live` is
+   false. The hook is waited for, so a transport that fails after a wait is
+   recorded as a failure. */
 function transmit(email: Email): void {
   const hook = emailHooks().transport;
 
@@ -557,8 +554,9 @@ function transmit(email: Email): void {
  *   and sends nothing.
  * - The suppression list and the subscriptions are read again, because a
  *   bounce or an unsubscribe can arrive between `send` and the job.
- * - With `isConfigured()` false, the message is given to Elements, which
- *   writes it to the server log, and it is recorded as not configured.
+ * - A message Elements' `send()` returns for is recorded as sent. The
+ *   package does not ask whether Elements sent it over SMTP or wrote it to
+ *   the server log.
  * - A transport that throws records the message as failed with the error's
  *   text, and the error is thrown again so the job is tried again.
  *
@@ -626,20 +624,6 @@ function deliverLocked(messageId: string, html: string, text: string): Delivery 
     const failed = recordFailure(row.id, (error as Error).message);
 
     return { message: failed ?? row, failure: error };
-  }
-
-  if (!isConfigured()) {
-    const logged = db.query<Message>`
-      update email.messages
-      set
-        notConfiguredAt = now(),
-        failedAt = null,
-        error = null
-      where id = ${row.id}
-      returning ${MESSAGE}
-    `.firstOrThrow("message not found");
-
-    return { message: logged, failure: null };
   }
 
   const sent = db.query<Message>`

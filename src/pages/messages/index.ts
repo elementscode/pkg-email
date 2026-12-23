@@ -1,5 +1,5 @@
 import { Request, Response } from "@elements/app";
-import { authorize, emailOptions, isConfigured } from "../../configure";
+import { authorize, emailOptions } from "../../configure";
 import { EmailAction, Message, MessageStatus } from "../../models";
 import { listMessages } from "../../services";
 
@@ -7,13 +7,11 @@ import { listMessages } from "../../services";
  * What the messages page shows. title is the page's title, for the app's
  * <title>. path is the email path from the app's config, and the links in
  * the page start with it. status and address are the filter that was asked
- * for, and status is "" for every state. configured is whether the app
- * sends real mail.
+ * for, and status is "" for every state.
  */
 export interface MessagesData {
   title: string;
   path: string;
-  configured: boolean;
   status: MessageStatus | "";
   address: string;
   messages: Message[];
@@ -56,7 +54,6 @@ export default function load(req: Request, res: Response): MessagesData {
   return {
     title: "Messages",
     path: emailOptions().path,
-    configured: isConfigured(),
     status: status ?? "",
     address,
     ...found,

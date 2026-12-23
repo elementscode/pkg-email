@@ -27,15 +27,14 @@ $$;
 -- The states of a message.
 --
 --   queued         it is recorded and a job will send it
---   sent           the mail service accepted it
+--   sent           Elements took it to send. With the app's email.live false,
+--                  Elements wrote it to the server log in place of sending it.
 --   delivered      the recipient's mail server accepted it
 --   bounced        the recipient's mail server refused it
 --   complained     the recipient marked it as spam
 --   failed         the mail service refused it or could not be reached
 --   suppressed     it was not sent, because the address is on the suppression list
 --   unsubscribed   it was not sent, because the address has unsubscribed
---   notConfigured  it was not sent, because the app's email.live is false.
---                  Elements wrote it to the server log.
 do $$
 begin
   create type email.messageStatus as enum (
@@ -46,8 +45,7 @@ begin
     'complained',
     'failed',
     'suppressed',
-    'unsubscribed',
-    'notConfigured'
+    'unsubscribed'
   );
 exception
   when duplicate_object then null;
@@ -130,7 +128,6 @@ create table if not exists email.messages (
   failedAt timestamptz,
   suppressedAt timestamptz,
   unsubscribedAt timestamptz,
-  notConfiguredAt timestamptz,
 
   -- The state is not written. It is the furthest state the message has a
   -- time for, so it cannot disagree with the times. failedAt is tested
@@ -144,7 +141,6 @@ create table if not exists email.messages (
       when deliveredAt is not null then 'delivered'::email.messageStatus
       when failedAt is not null then 'failed'::email.messageStatus
       when sentAt is not null then 'sent'::email.messageStatus
-      when notConfiguredAt is not null then 'notConfigured'::email.messageStatus
       when suppressedAt is not null then 'suppressed'::email.messageStatus
       when unsubscribedAt is not null then 'unsubscribed'::email.messageStatus
       else 'queued'::email.messageStatus
@@ -175,7 +171,6 @@ alter table email.messages
       when deliveredAt is not null then 'delivered'::email.messageStatus
       when failedAt is not null then 'failed'::email.messageStatus
       when sentAt is not null then 'sent'::email.messageStatus
-      when notConfiguredAt is not null then 'notConfigured'::email.messageStatus
       when suppressedAt is not null then 'suppressed'::email.messageStatus
       when unsubscribedAt is not null then 'unsubscribed'::email.messageStatus
       else 'queued'::email.messageStatus

@@ -9,7 +9,6 @@ import { deliver, findMessage, isSuppressed, send, suppress } from "./services";
 /* Every address here is invented, and no mail server is called. */
 
 const OPTIONS: EmailOptions = {
-  live: true,
   fromAddress: "hello@example.com",
   fromName: "Example Co",
   signingSecret: "secret-one",

@@ -18,9 +18,10 @@ has no mail transport of its own:
   connects the app to Amazon SES over SMTP, so a message this package sends
   goes to Amazon SES with the SMTP settings of the app's `email` config. The
   package makes no HTTP call to Amazon SES and holds no AWS key.
-- With `email.live` false, Elements writes each message to the server log in
-  place of sending it. A message sent in a job is written to the job log:
-  `elements logs -service job`.
+- With the app's `email.live` false, Elements writes each message to the
+  server log in place of sending it. A message sent in a job is written to the
+  job log: `elements logs -service job`. The package calls `email()` the same
+  way for either value and records the message as `sent`.
 - An `.ehtml` template with the `@email` build tag is an email template. The
   build puts its CSS in one `<style>` tag and makes its links absolute. The
   package's layout is such a template.
@@ -40,7 +41,7 @@ The tables are in the `email` Postgres schema. One migration in
 
 | Table | Columns besides `id`, `createdAt` and `updatedAt` |
 |---|---|
-| `email.messages` | `address`, `userId` (`uuid`, null for none), `subject`, `kind` (`email.messageKind`), `topic` (null for none), `idempotencyKey` (unique), `sentAt`, `deliveredAt`, `bouncedAt`, `complainedAt`, `failedAt`, `suppressedAt`, `unsubscribedAt`, `notConfiguredAt`, `status` (`email.messageStatus`, generated), `bounceKind` (`email.bounceKind`, null unless bounced), `error`, `vendor`, `vendorId`. |
+| `email.messages` | `address`, `userId` (`uuid`, null for none), `subject`, `kind` (`email.messageKind`), `topic` (null for none), `idempotencyKey` (unique), `sentAt`, `deliveredAt`, `bouncedAt`, `complainedAt`, `failedAt`, `suppressedAt`, `unsubscribedAt`, `status` (`email.messageStatus`, generated), `bounceKind` (`email.bounceKind`, null unless bounced), `error`, `vendor`, `vendorId`. |
 | `email.suppressions` | `address` (unique), `reason` (`email.suppressionReason`), `messageId` (the message whose bounce or complaint added the address, `on delete set null`), `suppressedAt`. |
 | `email.subscriptions` | `address`, `topic` (null for all marketing mail), `status` (`email.subscriptionStatus`), `changedAt`. One row for each address and topic, and one for each address with a null topic. |
 
@@ -54,8 +55,8 @@ job's row after 30 days (`elements man jobs`, "Retention").
 until the message reaches that state. `status` is not written: Postgres
 computes it from the times, so the two cannot disagree. A message has the
 first state in this list that it has a time for: `complained`, `bounced`,
-`delivered`, `failed`, `sent`, `notConfigured`, `suppressed`, `unsubscribed`,
-and `queued` when it has none. `failed` is before `sent` because Amazon SES
+`delivered`, `failed`, `sent`, `suppressed`, `unsubscribed`, and `queued` when
+it has none. `failed` is before `sent` because Amazon SES
 can accept a message and reject it afterwards. That message has a `sentAt` and
 a `failedAt`, its state is `failed`, and `error` holds the reason Amazon SES
 gave. The job does not send it again.
@@ -88,7 +89,7 @@ Each Postgres enum has a TypeScript enum with the same labels, exported from
 | Postgres type | TypeScript enum | Labels |
 |---|---|---|
 | `email.messageKind` | `MessageKind` | `transactional`, `marketing` |
-| `email.messageStatus` | `MessageStatus` | `queued`, `sent`, `delivered`, `bounced`, `complained`, `failed`, `suppressed`, `unsubscribed`, `notConfigured` |
+| `email.messageStatus` | `MessageStatus` | `queued`, `sent`, `delivered`, `bounced`, `complained`, `failed`, `suppressed`, `unsubscribed` |
 | `email.bounceKind` | `BounceKind` | `permanent`, `transient`, `undetermined` |
 | `email.suppressionReason` | `SuppressionReason` | `bounce`, `complaint`, `manual` |
 | `email.subscriptionStatus` | `SubscriptionStatus` | `subscribed`, `unsubscribed` |
@@ -103,8 +104,7 @@ whatever the person has unsubscribed from.
 Every other message is `marketing`. A marketing message has an unsubscribe
 link and is not sent to an address that has unsubscribed.
 
-`notConfigured` means the message was not sent because the app's `email.live`
-is false. Elements wrote the message to the server log.
+`sent` means Elements' `email()` returned for the message with no error.
 
 ## Configure
 
@@ -152,7 +152,6 @@ The options are a section of the app's `config.jsoc`. The section is not named
 
 ```jsoc config.jsoc
 mail: {
-  live: env<boolean>("EMAIL_LIVE", false),
   fromAddress: "hello@example.com",
   fromName: "Example Co",
   configurationSet: env("SES_CONFIGURATION_SET", ""),
@@ -168,13 +167,12 @@ mail: {
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
-| `live` | `boolean` | `false` | Whether the app sends real mail. Pass the same value as the app's `email.live`. With `false`, a message is recorded as `notConfigured` and Elements writes it to the server log. |
 | `fromAddress` | `string \| null` | `null` | The address mail is from. `null` uses `email.from` of the app's config. |
 | `fromName` | `string \| null` | `null` | The name shown with the from address. |
 | `replyTo` | `string \| null` | `null` | The address a reply goes to. `null` uses `email.replyTo` of the app's config. |
 | `configurationSet` | `string \| null` | `null` | The name of the Amazon SES configuration set that publishes events to the SNS topic. |
 | `snsTopicArn` | `string \| null` | `null` | The ARN of the Amazon SNS topic. The webhook refuses every notification from another topic, and refuses all of them while this is not set. |
-| `signingSecret` | `string \| null` | `null` | The secret that signs unsubscribe links. Sending a marketing message without one throws `NoSigningSecretError`. |
+| `signingSecret` | `string \| null` | `null` | The secret that signs unsubscribe links. Required: `configure` throws `NoSigningSecretError` without one. |
 | `baseUrl` | `string \| null` | `null` | The app's public address with no path, such as `https://example.com`. Unsubscribe links start with it. `null` uses `getAppUrl()`. |
 | `path` | `string` | `"/email"` | The path the app routes the pages under. |
 | `unsubscribePath` | `string \| null` | `null` | The path the app routes the unsubscribe page at, with no token, such as `/email/unsubscribe`. An app passes it when its staff pages are under a path only signed in people can open. `null` is `path` followed by `/unsubscribe`. |
@@ -185,7 +183,14 @@ mail: {
 | `postalAddress` | `string \| null` | `null` | The company's postal address, shown in the footer of every message. |
 | `topics` | `Record<string, string>` | `{}` | The name the unsubscribe page shows for each topic key. A topic with no name is shown by its key. |
 
-An option left as `""` is the same as one left out. The SMTP host, user and
+An option left as `""` is the same as one left out.
+
+`configure` throws `NoSigningSecretError` when `signingSecret` is left out,
+and the error's message names the option. The app then fails when it starts,
+and not later when it sends its first marketing message. Each environment
+file sets `EMAIL_SIGNING_SECRET`, `config/env/development.env` included.
+
+The SMTP host, user and
 password stay in the app's `email` block, which reads them from the
 environment file. This package is given none of them and writes none of them
 anywhere.
@@ -201,8 +206,6 @@ anywhere.
 `onBounced` and `onComplained` run inside the `db.tx()` that records the
 event. A hook that throws rolls back the record and the suppression, the
 webhook answers 500, and Amazon SNS sends the notification again.
-
-`isConfigured()` returns the `live` option.
 
 | `EmailAction` | Guards |
 |---|---|
@@ -254,8 +257,7 @@ if (result.outcome === SendOutcome.Suppressed) {
 
 `send` does not wait on the mail server. The job calls `deliver` in a worker.
 `deliver` reads the suppression list and the subscriptions again, gives the
-message to Elements, and records it as `sent`, or as `notConfigured` when
-`live` is false. When the mail server refuses the message or cannot be
+message to Elements, and records it as `sent`. When the mail server refuses the message or cannot be
 reached, the message is recorded as `failed` with the error's text and the job
 is tried again, up to eight times, with a longer wait each time. `deliver`
 locks the message's row in one transaction from the read to the write of how
@@ -466,7 +468,6 @@ marked `@rpc`.
 | Function | What it does |
 |---|---|
 | `configure(opts?, hooks?): void` | Sets the options and hooks. |
-| `isConfigured(): boolean` | Whether the app sends real mail. |
 | `send(message): SendResult` | Records a message and schedules its job. |
 | `deliver(messageId, html, text): Message` | Sends a recorded message. The job calls it. |
 | `preview(message)` | The layout around a message, as a template a route returns. |
@@ -551,7 +552,7 @@ stands in for Amazon's SNS signing certificate.
   `SignatureVersion` 1 and 2, and the refusal of a changed message, another
   key, a missing signature, a certificate at another host, an unknown type and
   another topic.
-- `src/token.test.ts`: a token read back, and the refusal of a changed
-  address, a changed signature and another secret.
+- `src/token.test.ts`: a token read back, the refusal of a changed address, a
+  changed signature and another secret, and `configure` with no secret.
 - `src/rollback.test.ts`: a hook that throws rolls back the bounce and the
   suppression. It commits for real and removes its rows.

@@ -1,19 +1,10 @@
 import { getAppUrl } from "@elements/app";
 import { createHmac, timingSafeEqual } from "#crypto";
-import { emailOptions } from "./configure";
+import { NoSigningSecretError, emailOptions } from "./configure";
 import { UnsubscribeScope, normalizeAddress } from "./models";
 
-/**
- * The app passed no signing secret to `configure`, so an unsubscribe link
- * can be neither made nor read.
- */
-export class NoSigningSecretError extends Error {
-  constructor() {
-    super("@elements/email: no signing secret is set. Pass signingSecret to email.configure().");
-    this.name = "NoSigningSecretError";
-  }
-}
-
+/* The signing secret. `configure` refuses to run without one, so it is
+   missing only in an app that has not called `configure`. */
 function secret(): string {
   const value = emailOptions().signingSecret;
 

@@ -69,7 +69,7 @@ function setUp(topic: string | null = TOPIC): string[] {
 
   forgetCertificates();
 
-  configure({ snsTopicArn: topic }, {
+  configure({ snsTopicArn: topic, signingSecret: "secret-one" }, {
     fetch: async (url) => {
       fetched.push(url);
 

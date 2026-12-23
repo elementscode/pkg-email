@@ -1,8 +1,8 @@
 export {
   EmailHooks,
   EmailOptions,
+  NoSigningSecretError,
   configure,
-  isConfigured,
 } from "./configure";
 export * from "./models";
 export { SesEvent, WebhookOutcome, handleEvent, receiveNotification } from "./events";
@@ -25,4 +25,4 @@ export {
   unsuppress,
 } from "./services";
 export { SnsMessage, verifySnsMessage } from "./sns";
-export { NoSigningSecretError, readToken, signToken, unsubscribeUrl } from "./token";
+export { readToken, signToken, unsubscribeUrl } from "./token";

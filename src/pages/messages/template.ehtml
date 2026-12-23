@@ -1,6 +1,5 @@
 import "./style.css";
 import type { MessagesData } from "./index";
-import { Alert } from "@elements/ui/alert";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
 import { Empty } from "@elements/ui/empty";
@@ -65,9 +64,6 @@ function reachedAt(message: Message): Date | null {
     case MessageStatus.Unsubscribed:
       return message.unsubscribedAt;
 
-    case MessageStatus.NotConfigured:
-      return message.notConfiguredAt;
-
     default:
       return message.createdAt;
   }
@@ -92,9 +88,6 @@ function count(total: number): string {
       <h1>{data.title}</h1>
       <p class="lede">Every message the app has sent, and what became of it. Bodies are not kept.</p>
     </header>
-
-    <Alert e:if={!data.configured} variant="warning" title="Email is not live."
-           description="Messages are written to the server log and are not sent." />
 
     <form class="email-messages-filter" method="get" action={`${data.path}/messages`}>
       <Field label="State" reserveError={false}>

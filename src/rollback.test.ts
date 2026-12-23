@@ -17,6 +17,8 @@ const ADDRESS = "ada@rollbacktest.example";
 
 const KEY = "rollbacktest:1";
 
+const OPTIONS = { signingSecret: "secret-one" };
+
 function cleanUp(): void {
   db.query`
     delete from email.suppressions
@@ -28,7 +30,7 @@ function cleanUp(): void {
     where address like '%@rollbacktest.example'
   `;
 
-  configure();
+  configure(OPTIONS);
 }
 
 /* Records a message as sent. The row is written here and not by send(),
@@ -69,7 +71,7 @@ test("email hooks and rollback", () => {
   test("an onBounced that throws leaves the message sent and the address off the suppression list", async () => {
     cleanUp();
 
-    configure({}, {
+    configure(OPTIONS, {
       onBounced: () => {
         throw new Error("the app refused the bounce");
       },
@@ -97,7 +99,7 @@ test("email hooks and rollback", () => {
 
     const bounces: BounceEvent[] = [];
 
-    configure({}, { onBounced: (event) => { bounces.push(event); } });
+    configure(OPTIONS, { onBounced: (event) => { bounces.push(event); } });
 
     const id = sentMessage();
 
