@@ -78,10 +78,11 @@ export interface EmailOptions {
 export interface EmailHooks {
   /**
    * Decides whether the current session may take an action in the email
-   * pages. It is given the action and throws to refuse. With no
+   * pages. It is given the action and returns `true` to allow it. Any
+   * other answer refuses: `false`, nothing, or a thrown error. With no
    * `authorize` passed, the staff pages and their functions refuse.
    */
-  authorize?: (action: EmailAction) => unknown;
+  authorize?: (action: EmailAction) => boolean | Promise<boolean>;
 
   /** A message bounced, for the first time the bounce is reported. */
   onBounced?: (event: BounceEvent) => unknown;
@@ -202,19 +203,19 @@ export async function settleAsync<T>(value: T | Promise<T>): Promise<T> {
 }
 
 /**
- * Throws unless the app's `authorize` hook allows the current session to
- * take the action. The hook's answer is waited for, so a hook that reads
- * the user's roles from the database refuses before anything is loaded or
- * written.
+ * Throws unless the app's `authorize` hook returns `true` for the action.
+ * No hook, and a hook that returns `false` or nothing, throw
+ * `ForbiddenError`. An error the hook throws is thrown unchanged, so an
+ * `AuthError` still sends a signed out person to sign in. The hook's
+ * answer is waited for, so a hook that reads the user's roles from the
+ * database refuses before anything is loaded or written.
  *
  * @server
  */
 export function authorize(action: EmailAction): void {
-  if (!hooks.authorize) {
+  if (settle(hooks.authorize?.(action)) !== true) {
     throw new ForbiddenError("@elements/email: pass an authorize function to email.configure() to allow access.");
   }
-
-  settle(hooks.authorize(action));
 }
 
 /** Whether the app's `authorize` hook allows the action. The functions that take the action ask again themselves. */

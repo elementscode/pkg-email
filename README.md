@@ -134,6 +134,9 @@ email.configure(config.mail, {
         requireAdmin();
         break;
     }
+
+    // Only true allows the action.
+    return true;
   },
   onBounced: (event) => {
     // event.address, event.kind, event.message, event.suppressed
@@ -189,7 +192,7 @@ anywhere.
 
 | Hook | Type | When it is called |
 |---|---|---|
-| `authorize` | `(action: EmailAction) => unknown` | Before a staff page loads and before a function that changes the suppression list runs. It throws to refuse. With no `authorize`, they refuse. |
+| `authorize` | `(action: EmailAction) => boolean \| Promise<boolean>` | Before a staff page loads and before a function that changes the suppression list runs. It must return `true` to allow the action. A hook that returns `false` or nothing, a hook that throws, and no hook all refuse. |
 | `onBounced` | `(event: BounceEvent) => unknown` | The first time a bounce of a message is reported. `event` has `address`, `kind`, `message` (null for a message this database does not hold) and `suppressed`. |
 | `onComplained` | `(event: ComplaintEvent) => unknown` | The first time a recipient marks a message as spam. `event` has `address` and `message`. |
 | `transport` | `(email: Email) => unknown` | In place of sending. A test passes one that records what it was given. |

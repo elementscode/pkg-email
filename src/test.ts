@@ -77,7 +77,7 @@ function setUp(opts: EmailOptions = {}, hooks: EmailHooks = {}): Email[] {
   const sent: Email[] = [];
 
   configure({ ...OPTIONS, ...opts }, {
-    authorize: () => {},
+    authorize: () => true,
     transport: (email) => {
       sent.push(email);
     },
@@ -137,11 +137,13 @@ async function refused(call: () => unknown): Promise<boolean> {
 }
 
 /* An authorize hook that refuses one action and allows the others. */
-function refuse(action: EmailAction): (asked: EmailAction) => void {
+function refuse(action: EmailAction): (asked: EmailAction) => boolean {
   return (asked) => {
     if (asked === action) {
       throw new Error("refused");
     }
+
+    return true;
   };
 }
 
