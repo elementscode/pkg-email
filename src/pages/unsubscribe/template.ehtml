@@ -1,0 +1,120 @@
+import "./style.css";
+import type { UnsubscribeData } from "./index";
+import { Button } from "@elements/ui/button";
+import { resubscribeWithToken, unsubscribeWithToken } from "../../rpc";
+
+/**
+ * What the page has done since it loaded. busy names the button that is
+ * waiting. all is true after the person unsubscribed from all marketing
+ * emails.
+ */
+interface State {
+  busy: "" | "topic" | "all" | "resubscribe";
+  all: boolean;
+  error: string;
+}
+
+function blankState(): State {
+  return {
+    busy: "",
+    all: false,
+    error: "",
+  };
+}
+
+function leave(data: UnsubscribeData, state: State, all: boolean): void {
+  state.busy = all ? "all" : "topic";
+  state.error = "";
+
+  try {
+    unsubscribeWithToken(data.token, all);
+    data.subscribed = false;
+    data.done = true;
+    state.all = all;
+  } catch (e) {
+    state.error = (e as Error).message;
+  }
+
+  state.busy = "";
+}
+
+function rejoin(data: UnsubscribeData, state: State): void {
+  state.busy = "resubscribe";
+  state.error = "";
+
+  try {
+    resubscribeWithToken(data.token);
+    data.subscribed = true;
+    data.done = false;
+    state.all = false;
+  } catch (e) {
+    state.error = (e as Error).message;
+  }
+
+  state.busy = "";
+}
+
+/* What the address is unsubscribed from now. */
+function scopeName(data: UnsubscribeData, state: State): string {
+  return state.all ? "marketing emails" : data.topicName;
+}
+
+function sender(data: UnsubscribeData): string {
+  return data.brandName === "" ? "" : ` from ${data.brandName}`;
+}
+
+/**
+ * The whole content of the unsubscribe page. It asks for no sign in: the
+ * link's signed token names the address. It shows the address and the
+ * topic with a button that unsubscribes, and after that what was done with
+ * a button that subscribes again. data is what the page's load function
+ * returns.
+ */
+<Unsubscribe (
+  data: UnsubscribeData,
+  private state: State = blankState(),
+)>
+  <div class="email-unsubscribe stack is-lg">
+    <div e:if={!data.valid} class="stack is-sm">
+      <h1>This link does not work</h1>
+      <p>The unsubscribe link is incomplete or was changed. Open the link in the email again.</p>
+    </div>
+
+    <div e:if={data.valid && data.subscribed} class="stack is-sm">
+      <h1>Unsubscribe</h1>
+      <p>
+        <span class="email-unsubscribe-address">{data.address}</span>
+        gets {data.topicName}{sender(data)}.
+      </p>
+
+      <div class="cluster">
+        <Button variant="primary" loading={state.busy === "topic"} disabled={state.busy !== ""}
+                onclick={() => leave(data, state, false)}>
+          Unsubscribe from {data.topicName}
+        </Button>
+        <Button e:if={data.topic !== null} variant="outline" loading={state.busy === "all"}
+                disabled={state.busy !== ""} onclick={() => leave(data, state, true)}>
+          Unsubscribe from all marketing emails
+        </Button>
+      </div>
+    </div>
+
+    <div e:if={data.valid && !data.subscribed} class="stack is-sm">
+      <h1>You are unsubscribed</h1>
+      <p>
+        <span class="email-unsubscribe-address">{data.address}</span>
+        will not get {scopeName(data, state)}{sender(data)}.
+        Emails about your account, such as receipts and password resets, are still sent.
+      </p>
+
+      <div class="cluster">
+        <Button variant="outline" loading={state.busy === "resubscribe"} disabled={state.busy !== ""}
+                onclick={() => rejoin(data, state)}>
+          Subscribe again
+        </Button>
+      </div>
+    </div>
+
+    <p class="email-unsubscribe-error" role="alert">{state.error}</p>
+  </div>
+</Unsubscribe>

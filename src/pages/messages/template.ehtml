@@ -1,0 +1,149 @@
+import "./style.css";
+import type { MessagesData } from "./index";
+import { Alert } from "@elements/ui/alert";
+import { Badge } from "@elements/ui/badge";
+import { Button } from "@elements/ui/button";
+import { Empty } from "@elements/ui/empty";
+import { Field } from "@elements/ui/field";
+import { Input } from "@elements/ui/input";
+import { NativeSelect } from "@elements/ui/native-select";
+import { Pagination } from "@elements/ui/pagination";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { minute, statusLook } from "../../format";
+import { Message, MessageKind, MessageStatus, statusName } from "../../models";
+
+const STATUSES = [
+  { value: "", label: "Every state" },
+  ...Object.values(MessageStatus).map((status) => ({ value: status, label: statusName(status) })),
+];
+
+/* The address of a page of the log with the filter that is showing. */
+function pageUrl(data: MessagesData, page: number): string {
+  const query = new URLSearchParams();
+
+  if (data.status !== "") {
+    query.set("status", data.status);
+  }
+
+  if (data.address !== "") {
+    query.set("q", data.address);
+  }
+
+  query.set("page", String(page));
+
+  return `${data.path}/messages?${query.toString()}`;
+}
+
+/* What a message is: its kind, and its topic when it has one. */
+function kindOf(message: Message): string {
+  const kind = message.kind === MessageKind.Marketing ? "Marketing" : "Transactional";
+
+  return message.topic ? `${kind}, ${message.topic}` : kind;
+}
+
+/* The time a message reached the state it is in. */
+function reachedAt(message: Message): Date | null {
+  switch (message.status) {
+    case MessageStatus.Sent:
+      return message.sentAt;
+
+    case MessageStatus.Delivered:
+      return message.deliveredAt;
+
+    case MessageStatus.Bounced:
+      return message.bouncedAt;
+
+    case MessageStatus.Complained:
+      return message.complainedAt;
+
+    case MessageStatus.Failed:
+      return message.failedAt;
+
+    case MessageStatus.Suppressed:
+      return message.suppressedAt;
+
+    case MessageStatus.Unsubscribed:
+      return message.unsubscribedAt;
+
+    case MessageStatus.NotConfigured:
+      return message.notConfiguredAt;
+
+    default:
+      return message.createdAt;
+  }
+}
+
+function count(total: number): string {
+  return total === 1 ? "1 message" : `${total} messages`;
+}
+
+/**
+ * The whole content of the messages page: the log of messages an app has
+ * sent, newest first, with a filter by state and by address. A message's
+ * subject is shown and its body is not kept. data is what the page's load
+ * function returns.
+ */
+<Messages (
+  data: MessagesData,
+)>
+  <div class="email-messages stack is-xl">
+    <header class="stack is-xs">
+      <p class="eyebrow">Email</p>
+      <h1>Messages</h1>
+      <p class="lede">Every message the app has sent, and what became of it. Bodies are not kept.</p>
+    </header>
+
+    <Alert e:if={!data.configured} variant="warning" title="Email is not live."
+           description="Messages are written to the server log and are not sent." />
+
+    <form class="email-messages-filter" method="get" action={`${data.path}/messages`}>
+      <Field label="State" reserveError={false}>
+        <NativeSelect name="status" value={data.status} options={STATUSES} />
+      </Field>
+
+      <Field label="Address" reserveError={false}>
+        <Input name="q" type="search" value={data.address} placeholder="name@example.com" />
+      </Field>
+
+      <Button type="submit" variant="outline">Filter</Button>
+    </form>
+
+    <Empty e:if={data.messages.length === 0} variant="outline" class="flex-none"
+           title="No messages." description="A message appears here when the app sends one." />
+
+    <Table e:if={data.messages.length > 0} label="Messages" class="email-messages-list">
+      <table>
+        <thead>
+          <tr>
+            <TableHead>Queued</TableHead>
+            <TableHead>To</TableHead>
+            <TableHead>Subject</TableHead>
+            <TableHead>Kind</TableHead>
+            <TableHead>State</TableHead>
+          </tr>
+        </thead>
+        <tbody>
+          <tr e:for={message of data.messages} e:key={(each) => each.id}>
+            <TableCell>{minute(message.createdAt)}</TableCell>
+            <TableCell>{message.address}</TableCell>
+            <TableCell wrap>{message.subject}</TableCell>
+            <TableCell>{kindOf(message)}</TableCell>
+            <TableCell wrap>
+              <Badge variant={statusLook(message.status)}>{statusName(message.status)}</Badge>
+              <span e:if={message.status !== MessageStatus.Queued} class="email-messages-detail">
+                {minute(reachedAt(message))}
+              </span>
+              <span e:if={message.error !== null} class="email-messages-detail">{message.error}</span>
+            </TableCell>
+          </tr>
+        </tbody>
+      </table>
+    </Table>
+
+    <div class="cluster justify-between">
+      <p class="email-messages-count">{count(data.total)}</p>
+      <Pagination e:if={data.pages > 1} page={data.page} total={data.pages}
+                  href={(page: number) => pageUrl(data, page)} />
+    </div>
+  </div>
+</Messages>

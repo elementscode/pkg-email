@@ -1,0 +1,68 @@
+@import "@elements/ui/email";
+
+/* The one layout of every message an app sends. Mail programs do not
+   resolve CSS variables or layers, so every value is a raw px or hex. Each
+   color of text is set with the background it is read on, so a mail
+   program that changes one for its dark mode changes both. */
+
+.email.email-layout {
+  background: #ffffff;
+  color: #1a1a1f;
+}
+
+.email-layout .email-layout-header {
+  width: 100%;
+  margin: 0 0 24px;
+  border-collapse: collapse;
+}
+
+.email-layout .email-layout-header td {
+  padding: 0 0 16px;
+  background: #ffffff;
+}
+
+.email-layout .email-layout-brand {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #1a1a1f;
+  text-decoration: none;
+}
+
+.email-layout .email-layout-logo {
+  display: block;
+  border: 0;
+  height: auto;
+  max-width: 100%;
+  font-size: 18px;
+  font-weight: 700;
+  color: #1a1a1f;
+}
+
+.email-layout .email-layout-content {
+  background: #ffffff;
+  color: #1a1a1f;
+}
+
+/* A link a sender gives the class "button" is drawn as a button. Its
+   background is the accent color, set in the layout's own <style>. */
+.email-layout .email-layout-content a.button {
+  display: inline-block;
+  padding: 12px 20px;
+  border-radius: 6px;
+  color: #ffffff;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.email-layout .email-footer {
+  background: #ffffff;
+}
+
+.email-layout .email-footer p {
+  margin: 0 0 8px;
+}
+
+.email-layout .email-layout-address {
+  white-space: pre-line;
+}

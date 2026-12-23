@@ -1,0 +1,201 @@
+import { Email, ForbiddenError, ValidationError } from "@elements/app";
+import { BounceEvent, ComplaintEvent, EmailAction } from "./models";
+
+/**
+ * Plain values from the app's config.jsoc, passed as `config.emailPackage`
+ * or built from other sections of it.
+ */
+export interface EmailOptions {
+  /**
+   * Whether the app sends real mail: the app's own `config.email.live`.
+   * When it is false, a message is recorded as not sent and Elements writes
+   * it to the server log.
+   */
+  live?: boolean;
+
+  /** The address mail is from. null uses `email.from` of the app's config. */
+  fromAddress?: string | null;
+
+  /** The name shown with the from address, such as the company's name. */
+  fromName?: string | null;
+
+  /** The address a reply goes to. null uses `email.replyTo` of the app's config. */
+  replyTo?: string | null;
+
+  /** The name of the Amazon SES configuration set that publishes events to the SNS topic. */
+  configurationSet?: string | null;
+
+  /**
+   * The ARN of the Amazon SNS topic the configuration set publishes to. The
+   * webhook accepts a notification only from this topic, and reads the
+   * region of Amazon's signing certificate from it.
+   */
+  snsTopicArn?: string | null;
+
+  /** The secret that signs unsubscribe links. Marketing mail is refused without one. */
+  signingSecret?: string | null;
+
+  /** The app's public address, such as "https://example.com", with no path. Unsubscribe links start with it. */
+  baseUrl?: string | null;
+
+  /** The path the app routes the email pages under. Links in the pages start with it. */
+  path?: string;
+
+  /** The name in the header and the footer of every message. */
+  brandName?: string;
+
+  /** The address of a logo image for the header. null shows the brand name as text. */
+  logoUrl?: string | null;
+
+  /** The width of the logo in pixels. */
+  logoWidth?: number;
+
+  /** The color of links, buttons and the header's rule: six hex digits after a #. */
+  accentColor?: string;
+
+  /** The company's postal address, shown in the footer of every message. */
+  postalAddress?: string | null;
+
+  /** A name to show for each topic key on the unsubscribe page, such as { newsletter: "the newsletter" }. */
+  topics?: Record<string, string>;
+}
+
+/**
+ * Functions the app passes. A name starting with `on` is an event the
+ * package reports. The package calls it inside the `db.tx()` that records
+ * the event, so what the hook writes commits with the record, and a hook
+ * that throws rolls the record back. A plain verb is a function the app
+ * supplies.
+ */
+export interface EmailHooks {
+  /**
+   * Decides whether the current session may take an action in the email
+   * pages. It is given the action and throws to refuse. With no
+   * `authorize` passed, the staff pages and their functions refuse.
+   */
+  authorize?: (action: EmailAction) => unknown;
+
+  /** A message bounced, for the first time the bounce is reported. */
+  onBounced?: (event: BounceEvent) => unknown;
+
+  /** A recipient marked a message as spam, for the first time the complaint is reported. */
+  onComplained?: (event: ComplaintEvent) => unknown;
+
+  /**
+   * Sends one laid out message, in place of the `send()` of Elements'
+   * `Email`. A test passes one that records what it was given.
+   */
+  transport?: (email: Email) => unknown;
+
+  /**
+   * Fetches a URL at Amazon SNS and returns the body as text, in place of
+   * the global `fetch`. A test passes one that answers with a local key.
+   */
+  fetch?: (url: string) => Promise<string>;
+}
+
+const DEFAULTS: Required<EmailOptions> = {
+  live: false,
+  fromAddress: null,
+  fromName: null,
+  replyTo: null,
+  configurationSet: null,
+  snsTopicArn: null,
+  signingSecret: null,
+  baseUrl: null,
+  path: "/email",
+  brandName: "",
+  logoUrl: null,
+  logoWidth: 140,
+  accentColor: "#2563eb",
+  postalAddress: null,
+  topics: {},
+};
+
+let options: Required<EmailOptions> = DEFAULTS;
+
+let hooks: EmailHooks = {};
+
+/* An option the app left as "" in its config is the same as one it left out. */
+function blankToNull(value: string | null | undefined): string | null {
+  if (value === undefined || value === null || value.trim() === "") {
+    return null;
+  }
+
+  return value.trim();
+}
+
+/**
+ * Sets the email options and hooks. Call it in the app's
+ * setup/packages.ts, which the web server, the job worker and tests all
+ * run. An accent color that is not six hex digits after a # throws,
+ * because the color is written into the style of every message.
+ *
+ * @server
+ */
+export function configure(opts?: EmailOptions, fns?: EmailHooks): void {
+  const next = { ...DEFAULTS, ...opts };
+
+  if (!/^#[0-9a-fA-F]{6}$/.test(next.accentColor)) {
+    throw new ValidationError("@elements/email: accentColor is six hex digits after a #, such as #2563eb.");
+  }
+
+  next.fromAddress = blankToNull(next.fromAddress);
+  next.fromName = blankToNull(next.fromName);
+  next.replyTo = blankToNull(next.replyTo);
+  next.configurationSet = blankToNull(next.configurationSet);
+  next.snsTopicArn = blankToNull(next.snsTopicArn);
+  next.signingSecret = blankToNull(next.signingSecret);
+  next.baseUrl = blankToNull(next.baseUrl)?.replace(/\/+$/, "") ?? null;
+  next.logoUrl = blankToNull(next.logoUrl);
+  next.postalAddress = blankToNull(next.postalAddress);
+
+  options = next;
+  hooks = { ...fns };
+}
+
+/** @server */
+export function emailOptions(): Required<EmailOptions> {
+  return options;
+}
+
+/** @server */
+export function emailHooks(): EmailHooks {
+  return hooks;
+}
+
+/**
+ * Whether the app sends real mail: whether `live` was passed as true. When
+ * it is false, `send` still records each message, and Elements writes the
+ * message to the server log in place of sending it.
+ *
+ * @server
+ */
+export function isConfigured(): boolean {
+  return options.live;
+}
+
+/**
+ * Throws unless the app's `authorize` hook allows the current session to
+ * take the action.
+ *
+ * @server
+ */
+export function authorize(action: EmailAction): void {
+  if (!hooks.authorize) {
+    throw new ForbiddenError("@elements/email: pass an authorize function to email.configure() to allow access.");
+  }
+
+  hooks.authorize(action);
+}
+
+/** Whether the app's `authorize` hook allows the action. The functions that take the action ask again themselves. */
+export function may(action: EmailAction): boolean {
+  try {
+    authorize(action);
+  } catch {
+    return false;
+  }
+
+  return true;
+}

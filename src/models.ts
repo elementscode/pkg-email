@@ -1,0 +1,228 @@
+/* The enums and the rows of the email package. Browser code imports this
+   file too, so nothing in it reads the database or a secret. */
+
+/** What a person can do in the email pages. The app's authorize hook is given one. */
+export enum EmailAction {
+  /** Read the log of sent messages and the suppression list. */
+  ReadLog,
+
+  /** Add an address to the suppression list or take one off it. */
+  ManageSuppressions,
+}
+
+/** Why a message is sent. */
+export enum MessageKind {
+  /** An answer to something the person did, such as a password reset. */
+  Transactional = "transactional",
+
+  /** Everything else. It carries an unsubscribe link. */
+  Marketing = "marketing",
+}
+
+/** The states of a message. The labels are those of email.messageStatus. */
+export enum MessageStatus {
+  Queued = "queued",
+  Sent = "sent",
+  Delivered = "delivered",
+  Bounced = "bounced",
+  Complained = "complained",
+  Failed = "failed",
+  Suppressed = "suppressed",
+  Unsubscribed = "unsubscribed",
+  NotConfigured = "notConfigured",
+}
+
+/** The kinds of bounce. Only a permanent bounce suppresses the address. */
+export enum BounceKind {
+  Permanent = "permanent",
+  Transient = "transient",
+  Undetermined = "undetermined",
+}
+
+/** Why an address is on the suppression list. */
+export enum SuppressionReason {
+  Bounce = "bounce",
+  Complaint = "complaint",
+  Manual = "manual",
+}
+
+/** Whether an address takes marketing mail. */
+export enum SubscriptionStatus {
+  Subscribed = "subscribed",
+  Unsubscribed = "unsubscribed",
+}
+
+/** What `send` did with a message. */
+export enum SendOutcome {
+  /** The message is recorded and a job will send it. */
+  Queued = "queued",
+
+  /** A message with the same idempotency key was recorded before. Nothing was sent now. */
+  Duplicate = "duplicate",
+
+  /** The address is on the suppression list. Nothing was sent. */
+  Suppressed = "suppressed",
+
+  /** A marketing message to an address that has unsubscribed. Nothing was sent. */
+  Unsubscribed = "unsubscribed",
+}
+
+/** The name of Amazon SES in a message's vendor column. */
+export const VENDOR = "ses";
+
+/** A message a feature package or the app asks to send. */
+export interface OutgoingMessage {
+  /** One address. A message to several people is one send each. */
+  to: string;
+  subject: string;
+
+  /**
+   * The content of the message as HTML, with no <html> or <body>. The
+   * package puts it inside the app's one layout. Links in it are absolute.
+   */
+  html: string;
+
+  /** The same content as plain text. */
+  text: string;
+
+  /**
+   * A MessageKind, or its label as a plain string, so a package that does
+   * not import this one writes "transactional" or "marketing".
+   */
+  kind: MessageKind | `${MessageKind}`;
+
+  /** A short key the sender defines, such as "newsletter". A person can unsubscribe from one topic. */
+  topic?: string;
+
+  /** The id of the app's user the message is for. */
+  userId?: string;
+
+  /** The sender's key for this message. A second send with the same key sends nothing. */
+  idempotencyKey: string;
+}
+
+/** A row of email.messages. */
+export interface Message {
+  id: string;
+  createdAt: Date;
+  address: string;
+  userId: string | null;
+  subject: string;
+  kind: MessageKind;
+  topic: string | null;
+  idempotencyKey: string;
+  status: MessageStatus;
+  sentAt: Date | null;
+  deliveredAt: Date | null;
+  bouncedAt: Date | null;
+  complainedAt: Date | null;
+  failedAt: Date | null;
+  suppressedAt: Date | null;
+  unsubscribedAt: Date | null;
+  notConfiguredAt: Date | null;
+  bounceKind: BounceKind | null;
+  error: string | null;
+  vendor: string | null;
+  vendorId: string | null;
+}
+
+/** What `send` returns: what was done, and the message's row. */
+export interface SendResult {
+  outcome: SendOutcome;
+  message: Message;
+}
+
+/** A row of email.suppressions. */
+export interface Suppression {
+  id: string;
+  address: string;
+  reason: SuppressionReason;
+  messageId: string | null;
+  suppressedAt: Date;
+  removedAt: Date | null;
+  removedReason: string | null;
+}
+
+/** A row of email.subscriptions. A null topic is all marketing mail. */
+export interface Subscription {
+  id: string;
+  address: string;
+  topic: string | null;
+  status: SubscriptionStatus;
+  changedAt: Date;
+}
+
+/** What an unsubscribe link names: an address, and a topic or null for all marketing mail. */
+export interface UnsubscribeScope {
+  address: string;
+  topic: string | null;
+}
+
+/** What the onBounced hook is given. message is null for a bounce of a message this database does not hold. */
+export interface BounceEvent {
+  address: string;
+  kind: BounceKind;
+  message: Message | null;
+
+  /** Whether the bounce put the address on the suppression list. */
+  suppressed: boolean;
+}
+
+/** What the onComplained hook is given. */
+export interface ComplaintEvent {
+  address: string;
+  message: Message | null;
+}
+
+/** A filter of the message log. */
+export interface MessageFilter {
+  /** Only messages in this state. */
+  status?: MessageStatus;
+
+  /** Only messages whose address contains this text. */
+  address?: string;
+
+  /** The page of results, from 1. */
+  page?: number;
+}
+
+/** One page of the message log, newest first, with the count of all that match. */
+export interface MessagePage {
+  messages: Message[];
+  total: number;
+  page: number;
+  pages: number;
+}
+
+const STATUS_NAMES: Record<MessageStatus, string> = {
+  [MessageStatus.Queued]: "Queued",
+  [MessageStatus.Sent]: "Sent",
+  [MessageStatus.Delivered]: "Delivered",
+  [MessageStatus.Bounced]: "Bounced",
+  [MessageStatus.Complained]: "Complained",
+  [MessageStatus.Failed]: "Failed",
+  [MessageStatus.Suppressed]: "Suppressed",
+  [MessageStatus.Unsubscribed]: "Unsubscribed",
+  [MessageStatus.NotConfigured]: "Not sent",
+};
+
+/** The name of a message's state, as the pages show it. */
+export function statusName(status: MessageStatus): string {
+  return STATUS_NAMES[status];
+}
+
+const REASON_NAMES: Record<SuppressionReason, string> = {
+  [SuppressionReason.Bounce]: "Bounce",
+  [SuppressionReason.Complaint]: "Complaint",
+  [SuppressionReason.Manual]: "Added by hand",
+};
+
+/** The name of a suppression's reason, as the pages show it. */
+export function reasonName(reason: SuppressionReason): string {
+  return REASON_NAMES[reason];
+}
+
+/** An address as the tables hold it: trimmed and in lower case. */
+export function normalizeAddress(address: string): string {
+  return address.trim().toLowerCase();
+}

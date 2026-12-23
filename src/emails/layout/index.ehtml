@@ -1,0 +1,64 @@
+import "./style.css";
+import { raw } from "@elements/app";
+
+/* The rules that use the accent color. A <style> body with rules is one
+   expression, because a rule's own braces would read as expressions. */
+function accentRules(color: string): string {
+  return [
+    `.email-layout .email-layout-content a { color: ${color}; }`,
+    `.email-layout .email-layout-content a.button { background: ${color}; color: #ffffff; }`,
+  ].join("\n");
+}
+
+/**
+ * The layout of every message an app sends: the brand's name or logo, the
+ * sender's content, and a footer with the company's postal address and,
+ * for marketing mail, the unsubscribe link. content is the sender's HTML,
+ * written into the message as it is. accentColor is six hex digits after a
+ * #, which `configure` checks.
+ *
+ * @email
+ */
+<html lang="en" (
+  subject: string,
+  content: string,
+  brandName: string = "",
+  logoUrl: string | null = null,
+  logoWidth: number = 140,
+  accentColor: string = "#2563eb",
+  postalAddress: string | null = null,
+  unsubscribeUrl: string | null = null,
+)>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="supported-color-schemes" content="light" />
+    <title>{subject}</title>
+    <style>{accentRules(accentColor)}</style>
+  </head>
+  <body class="email email-layout">
+    <div class="email-wrap">
+      <table class="email-layout-header" role="presentation" width="100%" cellpadding="0" cellspacing="0"
+             style={`border-bottom: 3px solid ${accentColor};`}>
+        <tr>
+          <td>
+            <img e:if={logoUrl !== null} class="email-layout-logo" src={logoUrl ?? ""} alt={brandName}
+                 width={logoWidth} />
+            <span e:else class="email-layout-brand">{brandName}</span>
+          </td>
+        </tr>
+      </table>
+
+      <div class="email-layout-content">{raw(content)}</div>
+
+      <div class="email-footer">
+        <p e:if={brandName !== ""}>{brandName}</p>
+        <p e:if={postalAddress !== null} class="email-layout-address">{postalAddress}</p>
+        <p e:if={unsubscribeUrl !== null}>
+          <a href={unsubscribeUrl ?? ""}>Unsubscribe</a> from these emails.
+        </p>
+      </div>
+    </div>
+  </body>
+</html>

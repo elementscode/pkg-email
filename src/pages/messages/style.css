@@ -1,0 +1,23 @@
+/* Rules go in the templates layer, so an app's overrides layer restyles
+   them without editing the package. Only @elements/ui tokens are used. */
+@layer templates {
+  /* The filter: the state, the address and the button on one line, which
+     wraps on a narrow page. */
+  .email-messages-filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--space-3);
+  }
+
+  /* A filter's field is as wide as an address, and narrower on a narrow page. */
+  .email-messages-filter > .field {
+    flex: 0 1 16rem;
+  }
+
+  .email-messages-detail {
+    display: block;
+    font-size: var(--text-sm);
+    color: var(--ink-soft);
+  }
+}

@@ -1,0 +1,100 @@
+import { test, equal } from "@elements/app";
+import { configure } from "./configure";
+import { NoSigningSecretError, readToken, signToken, unsubscribeUrl } from "./token";
+
+async function errorOf(call: () => unknown): Promise<Error | null> {
+  try {
+    await call();
+  } catch (error) {
+    return error as Error;
+  }
+
+  return null;
+}
+
+/* The tests are nested in one block so they run one after another: they
+   share what configure() sets. */
+test("token", () => {
+  test("a token reads back as the address in lower case and the topic", () => {
+    configure({ signingSecret: "secret-one" });
+
+    const token = signToken({ address: " Ada@Example.com ", topic: "newsletter" });
+
+    equal(readToken(token), { address: "ada@example.com", topic: "newsletter" });
+  });
+
+  test("a token for all marketing mail reads back with a null topic", () => {
+    configure({ signingSecret: "secret-one" });
+
+    equal(readToken(signToken({ address: "ada@example.com", topic: null })), {
+      address: "ada@example.com",
+      topic: null,
+    });
+  });
+
+  test("the same address, topic and secret make the same token", () => {
+    configure({ signingSecret: "secret-one" });
+
+    const scope = { address: "ada@example.com", topic: "newsletter" };
+
+    equal(signToken(scope), signToken(scope));
+  });
+
+  test("a token whose address was changed is refused", () => {
+    configure({ signingSecret: "secret-one" });
+
+    const token = signToken({ address: "ada@example.com", topic: "newsletter" });
+    const signature = token.slice(token.indexOf(".") + 1);
+    const other = Buffer.from(JSON.stringify({ a: "bob@example.com", t: "newsletter" })).toString("base64url");
+
+    equal(readToken(`${other}.${signature}`), null);
+  });
+
+  test("a token whose signature was changed or cut off is refused", () => {
+    configure({ signingSecret: "secret-one" });
+
+    const token = signToken({ address: "ada@example.com", topic: null });
+    const last = token.endsWith("A") ? "B" : "A";
+
+    equal(readToken(token.slice(0, -1) + last), null);
+    equal(readToken(token.slice(0, token.indexOf("."))), null);
+    equal(readToken(token.slice(0, token.indexOf(".") + 1)), null);
+  });
+
+  test("a token signed with another secret is refused", () => {
+    configure({ signingSecret: "secret-one" });
+
+    const token = signToken({ address: "ada@example.com", topic: null });
+
+    configure({ signingSecret: "secret-two" });
+
+    equal(readToken(token), null);
+  });
+
+  test("text that is not a token is refused", () => {
+    configure({ signingSecret: "secret-one" });
+
+    equal(readToken(""), null);
+    equal(readToken(undefined), null);
+    equal(readToken("abc"), null);
+    equal(readToken(".abc"), null);
+    equal(readToken("a.b.c"), null);
+  });
+
+  test("with no signing secret, a token is neither made nor read", async () => {
+    configure();
+
+    const scope = { address: "ada@example.com", topic: null };
+
+    equal(await errorOf(() => signToken(scope)) instanceof NoSigningSecretError, true);
+    equal(await errorOf(() => readToken("a.b")) instanceof NoSigningSecretError, true);
+  });
+
+  test("the unsubscribe link is the base URL, the path, and the token", () => {
+    configure({ signingSecret: "secret-one", baseUrl: "https://app.example.com/", path: "/mail" });
+
+    const scope = { address: "ada@example.com", topic: "newsletter" };
+
+    equal(unsubscribeUrl(scope), `https://app.example.com/mail/unsubscribe/${signToken(scope)}`);
+  });
+});

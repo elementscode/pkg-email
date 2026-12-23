@@ -1,0 +1,212 @@
+import "./style.css";
+import type { SuppressionsData } from "./index";
+import { Badge } from "@elements/ui/badge";
+import { Button } from "@elements/ui/button";
+import { Dialog, DialogClose, DialogFooter } from "@elements/ui/dialog";
+import { Empty } from "@elements/ui/empty";
+import { Field, FieldDescription } from "@elements/ui/field";
+import { Input } from "@elements/ui/input";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { minute } from "../../format";
+import { Suppression, SuppressionReason, reasonName } from "../../models";
+import { addSuppression, removeSuppression } from "../../rpc";
+
+/**
+ * The address being removed and the reason typed for it. open is whether
+ * the dialog that holds the form is showing.
+ */
+interface RemoveForm {
+  open: boolean;
+  id: string;
+  address: string;
+  reason: string;
+  saving: boolean;
+  error: string;
+}
+
+function blankRemove(): RemoveForm {
+  return {
+    open: false,
+    id: "",
+    address: "",
+    reason: "",
+    saving: false,
+    error: "",
+  };
+}
+
+/** The address being added by hand. */
+interface AddForm {
+  open: boolean;
+  address: string;
+  saving: boolean;
+  error: string;
+}
+
+function blankAdd(): AddForm {
+  return {
+    open: false,
+    address: "",
+    saving: false,
+    error: "",
+  };
+}
+
+/* Opens the dialog that removes an address. */
+function startRemove(form: RemoveForm, suppression: Suppression): void {
+  Object.assign(form, blankRemove());
+  form.id = suppression.id;
+  form.address = suppression.address;
+  form.open = true;
+}
+
+function remove(suppressions: Suppression[], form: RemoveForm): void {
+  form.saving = true;
+  form.error = "";
+
+  try {
+    const removed = removeSuppression(form.id, form.reason);
+    const at = suppressions.findIndex((each) => each.id === removed.id);
+
+    if (at !== -1) {
+      suppressions.splice(at, 1);
+    }
+
+    form.open = false;
+  } catch (e) {
+    form.error = (e as Error).message;
+  }
+
+  form.saving = false;
+}
+
+function startAdd(form: AddForm): void {
+  Object.assign(form, blankAdd());
+  form.open = true;
+}
+
+function add(suppressions: Suppression[], form: AddForm): void {
+  form.saving = true;
+  form.error = "";
+
+  try {
+    const added = addSuppression(form.address);
+
+    if (!suppressions.some((each) => each.id === added.id)) {
+      suppressions.unshift(added);
+    }
+
+    form.open = false;
+  } catch (e) {
+    form.error = (e as Error).message;
+  }
+
+  form.saving = false;
+}
+
+function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
+  switch (reason) {
+    case SuppressionReason.Complaint:
+      return "danger";
+
+    case SuppressionReason.Bounce:
+      return "warning";
+
+    default:
+      return "neutral";
+  }
+}
+
+/**
+ * The whole content of the suppressions page: every address no mail is
+ * sent to, with why and since when. A person who may manage the list adds
+ * an address, or removes one with a reason. data is what the page's load
+ * function returns.
+ */
+<Suppressions (
+  data: SuppressionsData,
+  private removing: RemoveForm = blankRemove(),
+  private adding: AddForm = blankAdd(),
+)>
+  <div class="email-suppressions stack is-xl">
+    <header class="stack is-xs">
+      <p class="eyebrow">Email</p>
+      <div class="cluster justify-between">
+        <h1>Suppressions</h1>
+        <Button e:if={data.canManage} variant="primary" class="email-suppressions-add"
+                onclick={() => startAdd(adding)}>
+          Add address
+        </Button>
+      </div>
+      <p class="lede">
+        No mail is sent to these addresses. An address is added when a message to it
+        bounces permanently or the recipient marks a message as spam.
+      </p>
+    </header>
+
+    <Empty e:if={data.suppressions.length === 0} variant="outline" class="flex-none"
+           title="No suppressed addresses." description="Mail is sent to every address." />
+
+    <Table e:if={data.suppressions.length > 0} label="Suppressed addresses" class="email-suppressions-list">
+      <table>
+        <thead>
+          <tr>
+            <TableHead>Address</TableHead>
+            <TableHead>Reason</TableHead>
+            <TableHead>Since</TableHead>
+            <TableHead e:if={data.canManage} align="end">Remove</TableHead>
+          </tr>
+        </thead>
+        <tbody>
+          <tr e:for={suppression of data.suppressions} e:key={(each) => each.id}>
+            <TableCell>{suppression.address}</TableCell>
+            <TableCell>
+              <Badge variant={look(suppression.reason)}>{reasonName(suppression.reason)}</Badge>
+            </TableCell>
+            <TableCell>{minute(suppression.suppressedAt)}</TableCell>
+            <TableCell e:if={data.canManage} align="end">
+              <Button variant="outline" size="sm" class="email-suppressions-remove"
+                      onclick={() => startRemove(removing, suppression)}>
+                Remove
+              </Button>
+            </TableCell>
+          </tr>
+        </tbody>
+      </table>
+    </Table>
+
+    <Dialog e:if={data.canManage} open={removing.open} title="Remove address" description={removing.address}
+            size="sm" triggers=".email-suppressions-remove">
+      <form class="email-suppressions-form" onsubmit={() => remove(data.suppressions, removing)}>
+        <Field label="Reason">
+          <FieldDescription>Why mail to this address will arrive now. It is kept with the record.</FieldDescription>
+          <Input name="reason" value={removing.reason} placeholder="The mailbox was fixed" required />
+        </Field>
+
+        <p class="email-suppressions-error" role="alert">{removing.error}</p>
+
+        <DialogFooter>
+          <DialogClose><Button variant="outline">Cancel</Button></DialogClose>
+          <Button type="submit" variant="primary" loading={removing.saving}>Remove</Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+
+    <Dialog e:if={data.canManage} open={adding.open} title="Add address"
+            description="No mail is sent to an address on the list." size="sm"
+            triggers=".email-suppressions-add">
+      <form class="email-suppressions-form" onsubmit={() => add(data.suppressions, adding)}>
+        <Field label="Address">
+          <Input name="address" type="email" value={adding.address} placeholder="name@example.com" required />
+        </Field>
+
+        <p class="email-suppressions-error" role="alert">{adding.error}</p>
+
+        <DialogFooter>
+          <DialogClose><Button variant="outline">Cancel</Button></DialogClose>
+          <Button type="submit" variant="primary" loading={adding.saving}>Add address</Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  </div>
+</Suppressions>
