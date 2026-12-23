@@ -1,5 +1,5 @@
 import { Email, NotFoundError, Sql, ValidationError, db, sql } from "@elements/app";
-import { emailHooks, isConfigured } from "./configure";
+import { emailHooks, isConfigured, settle } from "./configure";
 import { SendEmailJob } from "./jobs/send-email";
 import {
   BounceKind,
@@ -531,12 +531,13 @@ function markRefused(id: string, outcome: SendOutcome): Message {
 }
 
 /* Hands a laid out message to the transport: the app's `transport` hook
-   when one was passed, else Elements' own mail server. */
+   when one was passed, else Elements' own mail server. The hook is waited
+   for, so a transport that fails after a wait is recorded as a failure. */
 function transmit(email: Email): void {
   const hook = emailHooks().transport;
 
   if (hook) {
-    hook(email);
+    settle(hook(email));
 
     return;
   }
