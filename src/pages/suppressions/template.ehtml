@@ -132,7 +132,7 @@ function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
     <header class="stack is-xs">
       <p class="eyebrow">Email</p>
       <div class="cluster justify-between">
-        <h1>Suppressions</h1>
+        <h1>{data.title}</h1>
         <Button e:if={data.canManage} variant="primary" class="email-suppressions-add"
                 onclick={() => startAdd(adding)}>
           Add address

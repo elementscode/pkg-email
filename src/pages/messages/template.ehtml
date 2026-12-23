@@ -89,7 +89,7 @@ function count(total: number): string {
   <div class="email-messages stack is-xl">
     <header class="stack is-xs">
       <p class="eyebrow">Email</p>
-      <h1>Messages</h1>
+      <h1>{data.title}</h1>
       <p class="lede">Every message the app has sent, and what became of it. Bodies are not kept.</p>
     </header>
 
