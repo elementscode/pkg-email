@@ -5,15 +5,15 @@ import { resubscribe, suppress, unsubscribe, unsuppress } from "./services";
 import { readToken } from "./token";
 
 /**
- * Takes an address off the suppression list, with the reason the person
- * gave. The suppressions page calls it.
+ * Takes an address off the suppression list. The suppressions page calls
+ * it.
  *
  * @rpc
  */
-export function removeSuppression(id: string, reason: string): Suppression {
+export function removeSuppression(id: string): Suppression {
   authorize(EmailAction.ManageSuppressions);
 
-  return unsuppress(id, reason);
+  return unsuppress(id);
 }
 
 /**

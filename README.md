@@ -41,7 +41,7 @@ The tables are in the `email` Postgres schema. One migration in
 | Table | Columns besides `id`, `createdAt` and `updatedAt` |
 |---|---|
 | `email.messages` | `address`, `userId` (`uuid`, null for none), `subject`, `kind` (`email.messageKind`), `topic` (null for none), `idempotencyKey` (unique), `sentAt`, `deliveredAt`, `bouncedAt`, `complainedAt`, `failedAt`, `suppressedAt`, `unsubscribedAt`, `notConfiguredAt`, `status` (`email.messageStatus`, generated), `bounceKind` (`email.bounceKind`, null unless bounced), `error`, `vendor`, `vendorId`. |
-| `email.suppressions` | `address` (unique), `reason` (`email.suppressionReason`), `messageId` (the message whose bounce or complaint added the address, `on delete set null`), `suppressedAt`, `removedAt`, `removedReason`. |
+| `email.suppressions` | `address` (unique), `reason` (`email.suppressionReason`), `messageId` (the message whose bounce or complaint added the address, `on delete set null`), `suppressedAt`. |
 | `email.subscriptions` | `address`, `topic` (null for all marketing mail), `status` (`email.subscriptionStatus`), `changedAt`. One row for each address and topic, and one for each address with a null topic. |
 
 The body of a message is not stored in these tables. `email.messages` keeps
@@ -60,8 +60,9 @@ can accept a message and reject it afterwards. That message has a `sentAt` and
 a `failedAt`, its state is `failed`, and `error` holds the reason Amazon SES
 gave. The job does not send it again.
 
-Every address is stored trimmed and in lower case, and a check constraint
-refuses any other form.
+Every address is stored trimmed and in lower case, and check constraints
+refuse any other form. A topic is lower case letters, digits and dashes, such
+as `newsletter`, and a check constraint refuses any other form.
 
 `vendor` is `ses` and `vendorId` is the id Amazon SES gave the message. Both
 are null until the first notification about the message arrives, because
@@ -73,10 +74,8 @@ Webhook").
 `identity.users.id`. The app fills the column. The column has no foreign key,
 because the users table belongs to another package.
 
-A suppression that a person removes keeps its row, with `removedAt` and
-`removedReason` set, and mail is sent to the address again. A row has both or
-neither. An address that bounces after it was removed is put back on the same
-row.
+Removing a suppression deletes its row, and mail is sent to the address
+again. An address that bounces after it was removed gets a new row.
 
 An address with no row in `email.subscriptions` has never unsubscribed, and
 marketing mail is sent to it.
@@ -255,7 +254,9 @@ if (result.outcome === SendOutcome.Suppressed) {
 message to Elements, and records it as `sent`, or as `notConfigured` when
 `live` is false. When the mail server refuses the message or cannot be
 reached, the message is recorded as `failed` with the error's text and the job
-is tried again, up to eight times, with a longer wait each time.
+is tried again, up to eight times, with a longer wait each time. `deliver`
+locks the message's row in one transaction from the read to the write of how
+the send went, so two runs of one job send the message once.
 
 Called inside a `db.tx()`, `send` writes the row and the job in that
 transaction, so the message is sent only when the transaction commits.
@@ -405,8 +406,9 @@ and a template, and the app routes it from a page of its own
 | `pages/unsubscribe` | `<Unsubscribe>` | `UnsubscribeData` | `<path>/unsubscribe/:token` | The signed token. No session. |
 
 The messages page lists the log, newest first, 50 to a page, with a filter by
-state and by a part of the address. The suppressions page lists the addresses
-and, for a person who may manage them, adds one and removes one with a reason.
+state and by a part of the address. The suppressions page lists the addresses,
+the latest first, 50 to a page, and reads `page` from the query. For a person
+who may manage them, it adds an address and removes one.
 
 The unsubscribe page must be routed for every method. A GET shows the address
 and the topic with an Unsubscribe button, and changes nothing, because mail
@@ -472,18 +474,17 @@ marked `@rpc`.
 | `listMessages(filter?): MessagePage` | One page of the log, with the count of all that match. |
 | `isSuppressed(address): boolean`, `findSuppression(address)` | Whether an address is on the suppression list, and its row. |
 | `suppress(address, reason?, messageId?)` | Adds an address. Returns the row and whether it was added now. |
-| `unsuppress(id, reason): Suppression` | Removes a suppression, with the reason. |
-| `listSuppressions(address?): Suppression[]` | The list, the latest first. |
+| `unsuppress(id): Suppression` | Removes a suppression by deleting its row, and returns the row. |
+| `listSuppressions(filter?): SuppressionPage` | One page of the list, the latest first, with the count of all that match. The filter has `address` and `page`. |
 | `isSubscribed(address, topic?): boolean` | Whether marketing mail of the topic may be sent to the address. |
 | `unsubscribe({ address, topic }): Subscription` | Unsubscribes from a topic, or from all marketing mail with a null topic. |
 | `resubscribe({ address, topic }): Subscription` | Subscribes again. With a topic, the answer for all marketing mail is set to subscribed too. |
-| `listSubscriptions(address): Subscription[]` | What an address has answered. |
 | `signToken(scope)`, `readToken(token)`, `unsubscribeUrl(scope)` | The token of an unsubscribe link, the address and topic of a token (null when it is not valid), and the link. |
 | `receiveNotification(body): WebhookOutcome` | What the webhook route calls with the request's bytes. |
 | `verifySnsMessage(message): boolean` | Whether Amazon SNS signed a message for the configured topic. |
 | `handleEvent(event): void` | Records one verified Amazon SES event. |
 | `addSuppression(address): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. |
-| `removeSuppression(id, reason): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. |
+| `removeSuppression(id): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. |
 | `unsubscribeWithToken(token, all?): Subscription` | `@rpc`. The token is the permission. |
 | `resubscribeWithToken(token): Subscription` | `@rpc`. The token is the permission. |
 

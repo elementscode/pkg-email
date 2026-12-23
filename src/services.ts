@@ -14,6 +14,8 @@ import {
   Subscription,
   SubscriptionStatus,
   Suppression,
+  SuppressionFilter,
+  SuppressionPage,
   SuppressionReason,
   UnsubscribeScope,
   VENDOR,
@@ -52,9 +54,7 @@ const SUPPRESSION: Sql = sql`
   address,
   reason,
   messageId,
-  suppressedAt,
-  removedAt,
-  removedReason
+  suppressedAt
 `;
 
 const SUBSCRIPTION: Sql = sql`
@@ -65,7 +65,7 @@ const SUBSCRIPTION: Sql = sql`
   changedAt
 `;
 
-/** How many messages a page of the log holds. */
+/** How many rows a page of the message log or of the suppression list holds. */
 export const PAGE_SIZE = 50;
 
 /* ---------------------------------------------------------------------
@@ -73,8 +73,7 @@ export const PAGE_SIZE = 50;
    --------------------------------------------------------------------- */
 
 /**
- * The suppression of an address, or null when mail may be sent to it. A
- * suppression a person removed does not count.
+ * The suppression of an address, or null when mail may be sent to it.
  *
  * @server
  */
@@ -83,7 +82,6 @@ export function findSuppression(address: string): Suppression | null {
     select ${SUPPRESSION}
     from email.suppressions
     where address = ${normalizeAddress(address)}
-      and removedAt is null
   `.first() ?? null;
 }
 
@@ -99,8 +97,9 @@ export function isSuppressed(address: string): boolean {
 /**
  * Puts an address on the suppression list and returns its row and whether
  * the address was added now. An address already on the list keeps its
- * first reason and message. An address a person had removed is put back
- * with the new reason.
+ * first reason and message. The insert is one statement that does nothing
+ * when the address has a row, so two reports of one bounce that arrive
+ * together add the address once, and one of them returns `added` true.
  *
  * @server
  */
@@ -116,13 +115,7 @@ export function suppress(
   }
 
   return db.tx(() => {
-    const existing = findSuppression(normal);
-
-    if (existing) {
-      return { suppression: existing, added: false };
-    }
-
-    const suppression = db.query<Suppression>`
+    const added = db.query<Suppression>`
       insert into email.suppressions (
         address,
         reason,
@@ -132,41 +125,34 @@ export function suppress(
         ${reason}::email.suppressionReason,
         ${messageId}
       )
-      on conflict (address) do update
-      set
-        reason = excluded.reason,
-        messageId = excluded.messageId,
-        suppressedAt = now(),
-        removedAt = null,
-        removedReason = null
+      on conflict (address) do nothing
       returning ${SUPPRESSION}
-    `.firstOrThrow("insert returned no row");
+    `.first();
 
-    return { suppression, added: true };
+    if (added) {
+      return { suppression: added, added: true };
+    }
+
+    const existing = db.query<Suppression>`
+      select ${SUPPRESSION}
+      from email.suppressions
+      where address = ${normal}
+    `.firstOrThrow("suppression not found");
+
+    return { suppression: existing, added: false };
   });
 }
 
 /**
- * Takes a suppression off the list, with the reason a person gave, and
- * returns its row. Mail is sent to the address again. The row is kept, so
- * the list's history shows who was removed and why.
+ * Takes an address off the suppression list by deleting its row, and
+ * returns the row that was deleted. Mail is sent to the address again.
  *
  * @server
  */
-export function unsuppress(id: string, reason: string): Suppression {
-  const why = reason.trim();
-
-  if (why === "") {
-    throw new ValidationError("Say why the address is removed.");
-  }
-
+export function unsuppress(id: string): Suppression {
   const suppression = db.query<Suppression>`
-    update email.suppressions
-    set
-      removedAt = now(),
-      removedReason = ${why}
+    delete from email.suppressions
     where id = ${id}
-      and removedAt is null
     returning ${SUPPRESSION}
   `.first();
 
@@ -178,23 +164,36 @@ export function unsuppress(id: string, reason: string): Suppression {
 }
 
 /**
- * The suppression list, the latest first. `address` keeps only the
- * addresses that contain the text.
+ * One page of the suppression list, the latest first, with the count of
+ * every address that matches the filter. The filter's `address` keeps only
+ * the addresses that contain the text.
  *
  * @server
  */
-export function listSuppressions(address: string = ""): Suppression[] {
-  const text = `%${escapeLike(normalizeAddress(address))}%`;
+export function listSuppressions(filter: SuppressionFilter = {}): SuppressionPage {
+  const text = `%${escapeLike(normalizeAddress(filter.address ?? ""))}%`;
 
-  return db.query<Suppression>`
+  const total = db.query<{ count: number }>`
+    select count(*)::int as count
+    from email.suppressions
+    where address like ${text}
+  `.firstOrThrow("count returned no row").count;
+
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const page = Math.min(Math.max(1, Math.floor(filter.page ?? 1) || 1), pages);
+
+  const suppressions = db.query<Suppression>`
     select ${SUPPRESSION}
     from email.suppressions
-    where removedAt is null
-      and address like ${text}
+    where address like ${text}
     order by
       suppressedAt desc,
       id desc
+    limit ${PAGE_SIZE}
+    offset ${(page - 1) * PAGE_SIZE}
   `.all();
+
+  return { suppressions, total, page, pages };
 }
 
 /* Text for a like pattern, with the characters a pattern reads as
@@ -552,6 +551,10 @@ function transmit(email: Email): void {
  * - A message that is not queued or failed was dealt with before, and its
  *   row is returned with nothing sent, so a job that runs twice sends once.
  *   So is a message the mail service accepted and then rejected.
+ * - The message's row is locked from the read to the write of how the send
+ *   went, in one transaction. A second run of the job that starts while
+ *   the first is sending waits for the lock, then reads the row as sent
+ *   and sends nothing.
  * - The suppression list and the subscriptions are read again, because a
  *   bounce or an unsubscribe can arrive between `send` and the job.
  * - With `isConfigured()` false, the message is given to Elements, which
@@ -562,7 +565,33 @@ function transmit(email: Email): void {
  * @server
  */
 export function deliver(messageId: string, html: string, text: string): Message {
-  const row = findMessage(messageId);
+  const outcome = db.tx(() => deliverLocked(messageId, html, text));
+
+  // The failure is thrown after the transaction commits, so the row keeps
+  // the record of it.
+  if (outcome.failure !== null) {
+    throw outcome.failure;
+  }
+
+  return outcome.message;
+}
+
+/* What `deliverLocked` did: the message's row, and the error the transport
+   threw or null. */
+interface Delivery {
+  message: Message;
+  failure: unknown;
+}
+
+/* Sends one message while its row is locked. `deliver` calls it in a
+   transaction. */
+function deliverLocked(messageId: string, html: string, text: string): Delivery {
+  const row = db.query<Message>`
+    select ${MESSAGE}
+    from email.messages
+    where id = ${messageId}
+    for update
+  `.first();
 
   if (!row) {
     throw new NotFoundError(`@elements/email: no message has the id ${messageId}.`);
@@ -571,7 +600,7 @@ export function deliver(messageId: string, html: string, text: string): Message 
   // A failed message is sent again only when the mail service never
   // accepted it. One that was accepted and then rejected has a sentAt.
   if ((row.status !== MessageStatus.Queued && row.status !== MessageStatus.Failed) || row.sentAt !== null) {
-    return row;
+    return { message: row, failure: null };
   }
 
   const message: OutgoingMessage = {
@@ -588,19 +617,19 @@ export function deliver(messageId: string, html: string, text: string): Message 
   const refused = refusal(message);
 
   if (refused !== null) {
-    return markRefused(row.id, refused);
+    return { message: markRefused(row.id, refused), failure: null };
   }
 
   try {
     transmit(renderEmail(row.id, message));
   } catch (error) {
-    recordFailure(row.id, (error as Error).message);
+    const failed = recordFailure(row.id, (error as Error).message);
 
-    throw error;
+    return { message: failed ?? row, failure: error };
   }
 
   if (!isConfigured()) {
-    return db.query<Message>`
+    const logged = db.query<Message>`
       update email.messages
       set
         notConfiguredAt = now(),
@@ -609,9 +638,11 @@ export function deliver(messageId: string, html: string, text: string): Message 
       where id = ${row.id}
       returning ${MESSAGE}
     `.firstOrThrow("message not found");
+
+    return { message: logged, failure: null };
   }
 
-  return db.query<Message>`
+  const sent = db.query<Message>`
     update email.messages
     set
       sentAt = now(),
@@ -620,6 +651,8 @@ export function deliver(messageId: string, html: string, text: string): Message 
     where id = ${row.id}
     returning ${MESSAGE}
   `.firstOrThrow("message not found");
+
+  return { message: sent, failure: null };
 }
 
 /**
@@ -682,16 +715,8 @@ export function recordBounced(
   error: string | null = null,
   at: Date = new Date(),
 ): { message: Message; first: boolean } | null {
-  const before = findMessage(messageId);
-
-  if (!before) {
-    return null;
-  }
-
-  if (before.bouncedAt !== null) {
-    return { message: before, first: false };
-  }
-
+  // The test for a first report is in the update, so two reports that
+  // arrive together cannot both be the first.
   const message = db.query<Message>`
     update email.messages
     set
@@ -699,10 +724,17 @@ export function recordBounced(
       bounceKind = ${kind}::email.bounceKind,
       error = ${error}
     where id = ${messageId}
+      and bouncedAt is null
     returning ${MESSAGE}
-  `.firstOrThrow("message not found");
+  `.first();
 
-  return { message, first: true };
+  if (message) {
+    return { message, first: true };
+  }
+
+  const before = findMessage(messageId);
+
+  return before ? { message: before, first: false } : null;
 }
 
 /**
@@ -715,22 +747,19 @@ export function recordComplained(
   messageId: string,
   at: Date = new Date(),
 ): { message: Message; first: boolean } | null {
-  const before = findMessage(messageId);
-
-  if (!before) {
-    return null;
-  }
-
-  if (before.complainedAt !== null) {
-    return { message: before, first: false };
-  }
-
   const message = db.query<Message>`
     update email.messages
     set complainedAt = ${at}
     where id = ${messageId}
+      and complainedAt is null
     returning ${MESSAGE}
-  `.firstOrThrow("message not found");
+  `.first();
 
-  return { message, first: true };
+  if (message) {
+    return { message, first: true };
+  }
+
+  const before = findMessage(messageId);
+
+  return before ? { message: before, first: false } : null;
 }

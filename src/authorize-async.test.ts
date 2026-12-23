@@ -57,7 +57,7 @@ test("async hooks", () => {
     equal(await thrown(() => loadMessages(REQ, RES)), REFUSED);
     equal(await thrown(() => loadSuppressions(REQ, RES)), REFUSED);
     equal(await thrown(() => addSuppression("bob@example.com")), REFUSED);
-    equal(await thrown(() => removeSuppression(suppression.id, "A mistake")), REFUSED);
+    equal(await thrown(() => removeSuppression(suppression.id)), REFUSED);
 
     equal(isSuppressed("bob@example.com"), false);
     equal(isSuppressed("ada@example.com"), true);

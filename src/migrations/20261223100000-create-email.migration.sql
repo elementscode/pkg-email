@@ -193,6 +193,23 @@ create index if not exists messagesAddress on email.messages (address);
 
 create index if not exists messagesStatus on email.messages (status);
 
+-- The message log is read newest first, one page at a time.
+create index if not exists messagesCreatedAt
+  on email.messages (createdAt desc, id desc);
+
+-- An address has no space before or after it, and a topic is lower case
+-- letters, digits and dashes. The two rules are added here and not in
+-- create table, so a database that already has the table gets them too.
+do $$
+begin
+  alter table email.messages
+    add constraint messagesAddressTrimmed check (address = btrim(address)),
+    add constraint messagesTopicForm check (topic ~ '^[a-z0-9][a-z0-9-]*$');
+exception
+  when duplicate_object then null;
+end;
+$$;
+
 create index if not exists messagesUserId
   on email.messages (userId)
   where userId is not null;
@@ -201,9 +218,9 @@ create or replace trigger messagesTouchUpdatedAt
   before update on email.messages
   for each row execute function email.touchUpdatedAt();
 
--- The addresses no mail is sent to. An address has one row. A row a person
--- removed keeps its history and has removedAt set, and mail is sent to the
--- address again.
+-- The addresses no mail is sent to. An address has one row. Taking an
+-- address off the list deletes its row, and mail is sent to the address
+-- again.
 create table if not exists email.suppressions (
   id uuid primary key default uuidGenerateV7(),
   createdAt timestamptz not null default now(),
@@ -214,14 +231,17 @@ create table if not exists email.suppressions (
   -- The message whose bounce or complaint added the address. null for an
   -- address added by hand, or when the message is not in this database.
   messageId uuid references email.messages (id) on delete set null,
-  suppressedAt timestamptz not null default now(),
-
-  -- When a person took the address off the list, and why they said so.
-  removedAt timestamptz,
-  removedReason text check (removedReason <> ''),
-
-  constraint suppressionsRemovedPair check ((removedAt is null) = (removedReason is null))
+  suppressedAt timestamptz not null default now()
 );
+
+do $$
+begin
+  alter table email.suppressions
+    add constraint suppressionsAddressTrimmed check (address = btrim(address));
+exception
+  when duplicate_object then null;
+end;
+$$;
 
 create unique index if not exists suppressionsAddress
   on email.suppressions (address);
@@ -248,6 +268,16 @@ create table if not exists email.subscriptions (
   -- When the address last changed its answer.
   changedAt timestamptz not null default now()
 );
+
+do $$
+begin
+  alter table email.subscriptions
+    add constraint subscriptionsAddressTrimmed check (address = btrim(address)),
+    add constraint subscriptionsTopicForm check (topic ~ '^[a-z0-9][a-z0-9-]*$');
+exception
+  when duplicate_object then null;
+end;
+$$;
 
 create unique index if not exists subscriptionsAddressTopic
   on email.subscriptions (address, topic)

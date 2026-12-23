@@ -807,7 +807,7 @@ test("email", () => {
       await handleEvent(bounceEvent(row.id, "Permanent"));
 
       equal(bounces.length, 1);
-      equal(listSuppressions().length, 1);
+      equal(listSuppressions().total, 1);
     });
 
     test("a transient bounce marks the message bounced and does not suppress the address", async () => {
@@ -1082,50 +1082,79 @@ test("email", () => {
       equal(second.added, false);
       equal(second.suppression.id, first.suppression.id);
       equal(second.suppression.reason, SuppressionReason.Bounce);
-      equal(listSuppressions().length, 1);
+      equal(listSuppressions().total, 1);
     });
 
-    test("an address taken off the list with a reason gets mail again, and the row keeps the reason", () => {
+    test("an address taken off the list gets mail again, and its row is deleted", () => {
       const sent = setUp();
 
       const { suppression } = suppress("ada@example.com");
-      const removed = unsuppress(suppression.id, " The mailbox was fixed ");
+      const removed = unsuppress(suppression.id);
 
-      equal(removed.removedReason, "The mailbox was fixed");
-      equal(removed.removedAt instanceof Date, true);
+      equal(removed.id, suppression.id);
+      equal(removed.address, "ada@example.com");
       equal(isSuppressed("ada@example.com"), false);
-      equal(listSuppressions().length, 0);
+      equal(listSuppressions().total, 0);
       equal(sendNow(message()).status, MessageStatus.Sent);
       equal(sent.length, 1);
     });
 
-    test("an address that bounces after it was removed is put back on the same row with the new reason", () => {
+    test("an address that bounces after it was removed is added again with the new reason", () => {
       setUp();
 
       const first = suppress("ada@example.com", SuppressionReason.Manual).suppression;
 
-      unsuppress(first.id, "A mistake");
+      unsuppress(first.id);
 
       const again = suppress("ada@example.com", SuppressionReason.Bounce);
 
       equal(again.added, true);
-      equal(again.suppression.id, first.id);
       equal(again.suppression.reason, SuppressionReason.Bounce);
-      equal(again.suppression.removedAt, null);
-      equal(again.suppression.removedReason, null);
+      equal(listSuppressions().total, 1);
     });
 
-    test("removing with no reason, or removing twice, throws", async () => {
+    test("removing twice throws", async () => {
       setUp();
 
       const { suppression } = suppress("ada@example.com");
 
-      equal(await errorOf(() => unsuppress(suppression.id, "  ")) instanceof ValidationError, true);
-      equal(isSuppressed("ada@example.com"), true);
+      unsuppress(suppression.id);
 
-      unsuppress(suppression.id, "A mistake");
+      equal(await errorOf(() => unsuppress(suppression.id)) instanceof NotFoundError, true);
+    });
 
-      equal(await errorOf(() => unsuppress(suppression.id, "Again")) instanceof NotFoundError, true);
+    test("the database refuses an address with a space around it", async () => {
+      setUp();
+
+      const spaced = await errorOf(() => db.query`
+        insert into email.suppressions (
+          address,
+          reason
+        ) values (
+          ' ada@example.com',
+          'manual'
+        )
+      `);
+
+      equal(spaced?.message.includes("suppressions_address_trimmed"), true);
+    });
+
+    test("the database refuses a topic that is not lower case letters, digits and dashes", async () => {
+      setUp();
+
+      const topic = await errorOf(() => db.query`
+        insert into email.subscriptions (
+          address,
+          topic,
+          status
+        ) values (
+          'ada@example.com',
+          'Weekly News',
+          'unsubscribed'
+        )
+      `);
+
+      equal(topic?.message.includes("subscriptions_topic_form"), true);
     });
 
     test("listSuppressions keeps the addresses that contain the text, and reads % and _ as themselves", () => {
@@ -1135,10 +1164,30 @@ test("email", () => {
       suppress("bob_smith@example.org");
       suppress("bobxsmith@example.org");
 
-      equal(listSuppressions().length, 3);
-      equal(listSuppressions("EXAMPLE.ORG").length, 2);
-      equal(listSuppressions("bob_").map((each) => each.address), ["bob_smith@example.org"]);
-      equal(listSuppressions("%").length, 0);
+      equal(listSuppressions().total, 3);
+      equal(listSuppressions({ address: "EXAMPLE.ORG" }).total, 2);
+      equal(listSuppressions({ address: "bob_" }).suppressions.map((each) => each.address), ["bob_smith@example.org"]);
+      equal(listSuppressions({ address: "%" }).total, 0);
+    });
+
+    test("the list is read fifty to a page, the latest first, and a page past the end is the last page", () => {
+      setUp();
+
+      for (let i = 0; i < PAGE_SIZE + 2; i++) {
+        suppress(`person-${i}@example.com`);
+      }
+
+      const first = listSuppressions();
+      const second = listSuppressions({ page: 2 });
+      const past = listSuppressions({ page: 9 });
+      const seen = new Set([...first.suppressions, ...second.suppressions].map((each) => each.id));
+
+      equal(first.total, PAGE_SIZE + 2);
+      equal(first.pages, 2);
+      equal(first.suppressions.length, PAGE_SIZE);
+      equal(second.suppressions.length, 2);
+      equal(seen.size, PAGE_SIZE + 2);
+      equal(past.page, 2);
     });
   });
 
@@ -1326,6 +1375,9 @@ test("email", () => {
       equal(data.path, "/email");
       equal(data.canManage, false);
       equal(data.suppressions.map((each) => each.address), ["ada@example.com"]);
+      equal(data.total, 1);
+      equal(data.page, 1);
+      equal(data.pages, 1);
 
       const readOnly = words(new SuppressionsPage({ data }).toHtml());
 
@@ -1433,7 +1485,7 @@ test("email", () => {
 
       equal(await refused(() => loadMessages(request(), response())), true);
       equal(await refused(() => loadSuppressions(request(), response())), true);
-      equal(await refused(() => removeSuppression(suppression.id, "A mistake")), true);
+      equal(await refused(() => removeSuppression(suppression.id)), true);
       equal(await refused(() => addSuppression("bob@example.com")), true);
       equal(isSuppressed("ada@example.com"), true);
       equal(isSuppressed("bob@example.com"), false);
@@ -1453,14 +1505,14 @@ test("email", () => {
 
       const { suppression } = suppress("ada@example.com");
 
-      equal(await refused(() => removeSuppression(suppression.id, "A mistake")), true);
+      equal(await refused(() => removeSuppression(suppression.id)), true);
       equal(await refused(() => addSuppression("bob@example.com")), true);
       equal(await refused(() => loadMessages(request(), response())), false);
       equal(await refused(() => loadSuppressions(request(), response())), false);
       equal(isSuppressed("ada@example.com"), true);
     });
 
-    test("with the hook allowing, the rpc functions add an address by hand and remove one with a reason", async () => {
+    test("with the hook allowing, the rpc functions add an address by hand and remove one", async () => {
       setUp();
 
       const added = addSuppression("Bob@Example.com");
@@ -1468,7 +1520,7 @@ test("email", () => {
       equal(added.address, "bob@example.com");
       equal(added.reason, SuppressionReason.Manual);
       equal(await errorOf(() => addSuppression("not an address")) instanceof ValidationError, true);
-      equal(removeSuppression(added.id, "Added by mistake").removedReason, "Added by mistake");
+      equal(removeSuppression(added.id).id, added.id);
       equal(isSuppressed("bob@example.com"), false);
     });
   });

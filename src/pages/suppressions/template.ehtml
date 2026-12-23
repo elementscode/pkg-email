@@ -4,22 +4,22 @@ import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
 import { Dialog, DialogClose, DialogFooter } from "@elements/ui/dialog";
 import { Empty } from "@elements/ui/empty";
-import { Field, FieldDescription } from "@elements/ui/field";
+import { Field } from "@elements/ui/field";
 import { Input } from "@elements/ui/input";
+import { Pagination } from "@elements/ui/pagination";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { minute } from "../../format";
 import { Suppression, SuppressionReason, reasonName } from "../../models";
 import { addSuppression, removeSuppression } from "../../rpc";
 
 /**
- * The address being removed and the reason typed for it. open is whether
- * the dialog that holds the form is showing.
+ * The address being removed. open is whether the dialog that asks the
+ * person to confirm is showing.
  */
 interface RemoveForm {
   open: boolean;
   id: string;
   address: string;
-  reason: string;
   saving: boolean;
   error: string;
 }
@@ -29,7 +29,6 @@ function blankRemove(): RemoveForm {
     open: false,
     id: "",
     address: "",
-    reason: "",
     saving: false,
     error: "",
   };
@@ -65,7 +64,7 @@ function remove(suppressions: Suppression[], form: RemoveForm): void {
   form.error = "";
 
   try {
-    const removed = removeSuppression(form.id, form.reason);
+    const removed = removeSuppression(form.id);
     const at = suppressions.findIndex((each) => each.id === removed.id);
 
     if (at !== -1) {
@@ -120,7 +119,7 @@ function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
 /**
  * The whole content of the suppressions page: every address no mail is
  * sent to, with why and since when. A person who may manage the list adds
- * an address, or removes one with a reason. data is what the page's load
+ * an address or removes one. data is what the page's load
  * function returns.
  */
 <Suppressions (
@@ -175,14 +174,12 @@ function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
       </table>
     </Table>
 
+    <Pagination e:if={data.pages > 1} page={data.page} total={data.pages}
+                href={(page: number) => `${data.path}/suppressions?page=${page}`} />
+
     <Dialog e:if={data.canManage} open={removing.open} title="Remove address" description={removing.address}
             size="sm" triggers=".email-suppressions-remove">
       <form class="email-suppressions-form" onsubmit={() => remove(data.suppressions, removing)}>
-        <Field label="Reason">
-          <FieldDescription>Why mail to this address will arrive now. It is kept with the record.</FieldDescription>
-          <Input name="reason" value={removing.reason} placeholder="The mailbox was fixed" required />
-        </Field>
-
         <p class="email-suppressions-error" role="alert">{removing.error}</p>
 
         <DialogFooter>

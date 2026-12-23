@@ -139,8 +139,6 @@ export interface Suppression {
   reason: SuppressionReason;
   messageId: string | null;
   suppressedAt: Date;
-  removedAt: Date | null;
-  removedReason: string | null;
 }
 
 /** A row of email.subscriptions. A null topic is all marketing mail. */
@@ -189,6 +187,23 @@ export interface MessageFilter {
 /** One page of the message log, newest first, with the count of all that match. */
 export interface MessagePage {
   messages: Message[];
+  total: number;
+  page: number;
+  pages: number;
+}
+
+/** A filter of the suppression list. */
+export interface SuppressionFilter {
+  /** Only addresses that contain this text. */
+  address?: string;
+
+  /** The page of results, from 1. */
+  page?: number;
+}
+
+/** One page of the suppression list, the latest first, with the count of all that match. */
+export interface SuppressionPage {
+  suppressions: Suppression[];
   total: number;
   page: number;
   pages: number;

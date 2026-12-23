@@ -17,7 +17,6 @@ export {
   isSubscribed,
   isSuppressed,
   listMessages,
-  listSubscriptions,
   listSuppressions,
   resubscribe,
   send,
