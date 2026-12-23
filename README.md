@@ -114,7 +114,7 @@ has the same options as the request that queued it.
 
 ```ts setup/packages.ts
 import config from "#config";
-import { ForbiddenError, session } from "@elements/app";
+import { AuthError, session } from "@elements/app";
 import * as email from "@elements/email";
 import { EmailAction } from "@elements/email";
 import { requireAdmin } from "#app/shared/guard";
@@ -122,7 +122,7 @@ import { requireAdmin } from "#app/shared/guard";
 email.configure(config.mail, {
   authorize: (action) => {
     if (!session.isLoggedIn()) {
-      throw new ForbiddenError("Sign in to see the email log.");
+      throw new AuthError();
     }
 
     switch (action) {
@@ -197,7 +197,7 @@ anywhere.
 
 | Hook | Type | When it is called |
 |---|---|---|
-| `authorize` | `(action: EmailAction) => boolean \| Promise<boolean>` | Before a staff page loads and before a function that changes the suppression list runs. It must return `true` to allow the action. A hook that returns `false` or nothing, a hook that throws, and no hook all refuse. |
+| `authorize` | `(action: EmailAction) => boolean \| Promise<boolean>` | Before a staff page loads and before a function that changes the suppression list runs. It must return `true` to allow the action. A hook that returns `false` or nothing, a hook that throws, and no hook all refuse. The package throws `ForbiddenError` with no message for a hook that returns `false` or nothing. With no hook, the `ForbiddenError` has a message that says to pass an `authorize` function. An error the hook throws is thrown unchanged. |
 | `onBounced` | `(event: BounceEvent) => unknown` | The first time a bounce of a message is reported. `event` has `address`, `kind`, `message` (null for a message this database does not hold) and `suppressed`. |
 | `onComplained` | `(event: ComplaintEvent) => unknown` | The first time a recipient marks a message as spam. `event` has `address` and `message`. |
 | `transport` | `(email: Email) => unknown` | In place of sending. A test passes one that records what it was given. |

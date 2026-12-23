@@ -204,17 +204,24 @@ export async function settleAsync<T>(value: T | Promise<T>): Promise<T> {
 
 /**
  * Throws unless the app's `authorize` hook returns `true` for the action.
- * No hook, and a hook that returns `false` or nothing, throw
- * `ForbiddenError`. An error the hook throws is thrown unchanged, so an
- * `AuthError` still sends a signed out person to sign in. The hook's
- * answer is waited for, so a hook that reads the user's roles from the
- * database refuses before anything is loaded or written.
+ * A hook that returns `false` or nothing throws `ForbiddenError`. With no
+ * hook, the `ForbiddenError` has a message that says to pass one. An error
+ * the hook throws is thrown unchanged, so an `AuthError` still sends a
+ * signed out person to sign in. The hook's answer is waited for, so a hook
+ * that reads the user's roles from the database refuses before anything is
+ * loaded or written.
  *
  * @server
  */
 export function authorize(action: EmailAction): void {
-  if (settle(hooks.authorize?.(action)) !== true) {
+  const hook = hooks.authorize;
+
+  if (!hook) {
     throw new ForbiddenError("@elements/email: pass an authorize function to email.configure() to allow access.");
+  }
+
+  if (settle(hook(action)) !== true) {
+    throw new ForbiddenError();
   }
 }
 

@@ -1,4 +1,4 @@
-import { Request, Response, test, equal } from "@elements/app";
+import { ForbiddenError, Request, Response, test, equal } from "@elements/app";
 import { EmailOptions, configure } from "./configure";
 import { EmailAction, MessageKind, MessageStatus, OutgoingMessage } from "./models";
 import loadMessages from "./pages/messages";
@@ -21,8 +21,17 @@ const RES = {} as Response;
 
 const REFUSED = "refused after a wait";
 
-/* What the package throws when the hook's answer is not true. */
-const NO_ANSWER = "@elements/email: pass an authorize function to email.configure() to allow access.";
+/* Whether the call throws the ForbiddenError with no message that the
+   package throws when the hook's answer is not true. */
+async function forbidden(call: () => unknown): Promise<boolean> {
+  try {
+    await call();
+  } catch (error) {
+    return error instanceof ForbiddenError && error.message === "";
+  }
+
+  return false;
+}
 
 /* An authorize hook that answers late, as one that reads the user's roles
    from the database does. It refuses the actions it is given and allows
@@ -83,8 +92,8 @@ test("async hooks", () => {
 
     configure(OPTIONS, { authorize: nothing });
 
-    equal(await thrown(() => loadMessages(REQ, RES)), NO_ANSWER);
-    equal(await thrown(() => addSuppression("bob@example.com")), NO_ANSWER);
+    equal(await forbidden(() => loadMessages(REQ, RES)), true);
+    equal(await forbidden(() => addSuppression("bob@example.com")), true);
     equal(isSuppressed("bob@example.com"), false);
   });
 
@@ -111,9 +120,9 @@ test("async hooks", () => {
       },
     });
 
-    equal(await thrown(() => loadMessages(REQ, RES)), NO_ANSWER);
-    equal(await thrown(() => loadSuppressions(REQ, RES)), NO_ANSWER);
-    equal(await thrown(() => addSuppression("dave@example.com")), NO_ANSWER);
+    equal(await forbidden(() => loadMessages(REQ, RES)), true);
+    equal(await forbidden(() => loadSuppressions(REQ, RES)), true);
+    equal(await forbidden(() => addSuppression("dave@example.com")), true);
     equal(isSuppressed("dave@example.com"), false);
   });
 

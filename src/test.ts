@@ -1,4 +1,4 @@
-import { Email, NotFoundError, Request, Response, ValidationError, db, test, equal } from "@elements/app";
+import { Email, ForbiddenError, NotFoundError, Request, Response, ValidationError, db, test, equal } from "@elements/app";
 import { createSign, generateKeyPairSync } from "#crypto";
 import { EmailHooks, EmailOptions, NoSigningSecretError, authorize, configure, emailOptions } from "./configure";
 import { WebhookOutcome, handleEvent, receiveNotification } from "./events";
@@ -1468,7 +1468,10 @@ test("email", () => {
       configure({ ...OPTIONS });
 
       const { suppression } = suppress("ada@example.com");
+      const error = await errorOf(() => loadMessages(request(), response()));
 
+      equal(error instanceof ForbiddenError, true);
+      equal(error?.message.includes("pass an authorize function to email.configure()"), true);
       equal(await refused(() => loadMessages(request(), response())), true);
       equal(await refused(() => loadSuppressions(request(), response())), true);
       equal(await refused(() => removeSuppression(suppression.id)), true);
