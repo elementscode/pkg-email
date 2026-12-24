@@ -1,4 +1,4 @@
-import { ForbiddenError, Request, Response, equal, getAppUrl, session, test } from "@elements/app";
+import { AuthError, ForbiddenError, Request, Response, equal, getAppUrl, session, test } from "@elements/app";
 import * as email from "./index";
 import { EmailAction, MessageKind, SendOutcome } from "./models";
 import loadMessages from "./pages/messages";
@@ -115,7 +115,7 @@ test("the readme's examples", () => {
       try {
         await call();
       } catch (error) {
-        return error instanceof ForbiddenError;
+        return error instanceof ForbiddenError || error instanceof AuthError;
       }
 
       return false;

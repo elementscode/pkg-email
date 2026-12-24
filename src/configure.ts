@@ -1,4 +1,4 @@
-import { ForbiddenError, ValidationError, session } from "@elements/app";
+import { AuthError, ForbiddenError, ValidationError, session } from "@elements/app";
 import { isEmailAddress } from "./address";
 import { BounceEvent, ComplaintEvent, EmailAction } from "./models";
 
@@ -182,7 +182,7 @@ export function emailHooks(): EmailHooks {
 
 /**
  * Throws unless the app's `authorize` hook returns `true` for the action.
- * With nobody signed in it throws `ForbiddenError` and does not ask the hook.
+ * With nobody signed in it throws `AuthError` and does not ask the hook.
  * A hook that returns `false` or nothing throws `ForbiddenError`. With no
  * hook, the `ForbiddenError` has a message that says to pass one. An error
  * the hook throws is thrown unchanged, so an `AuthError` still sends a
@@ -208,9 +208,11 @@ export async function authorizeAsync(action: EmailAction): Promise<void> {
     throw new ForbiddenError("@elements/email: pass an authorize function to email.configure() to allow access.");
   }
 
-  // Nobody is signed in: the package refuses, and the hook is not asked.
+  // Nobody is signed in: the package refuses with the error a missing sign
+  // in gives, which the app answers with its sign-in page, and the hook is
+  // not asked.
   if (!PUBLIC_ACTIONS.includes(action) && !session.isLoggedIn()) {
-    throw new ForbiddenError();
+    throw new AuthError();
   }
 
   if ((await hooks.authorize(action)) !== true) {

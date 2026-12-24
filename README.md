@@ -199,7 +199,7 @@ The optional hooks of this package are `onBounced`, `onComplained` and
 
 | Hook | Type | When it is called |
 |---|---|---|
-| `authorize` | `(action: EmailAction) => boolean \| Promise<boolean>` | Before the messages page or the suppressions page loads and before an `@rpc` function changes the suppression list. Only `true` allows the action. No hook is a `ForbiddenError`, and so is a person who is not signed in, for whom the hook is not asked. An error the hook throws is thrown unchanged. |
+| `authorize` | `(action: EmailAction) => boolean \| Promise<boolean>` | Before the messages page or the suppressions page loads and before an `@rpc` function changes the suppression list. Only `true` allows the action. No hook is a `ForbiddenError`. A person who is not signed in is an `AuthError`, and the hook is not asked. An error the hook throws is thrown unchanged. |
 | `onBounced` | `(event: BounceEvent) => unknown` | The first time a bounce of a message is reported. `event` has `address`, `kind`, `message` (null for a message this database does not hold) and `suppressed`. |
 | `onComplained` | `(event: ComplaintEvent) => unknown` | The first time a recipient marks a message as spam. `event` has `address` and `message`. |
 | `fetch` | `(url: string) => Promise<string>` | In place of the global `fetch` for Amazon's signing certificate and the address that confirms a subscription. A test passes one. |

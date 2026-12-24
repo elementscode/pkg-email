@@ -1,4 +1,4 @@
-import { ForbiddenError, Request, Response, db, equal, session, test } from "@elements/app";
+import { AuthError, Request, Response, db, equal, session, test } from "@elements/app";
 import { configure } from "./configure";
 import { WebhookOutcome, receiveNotification } from "./events";
 import loadMessages from "./pages/messages";
@@ -27,12 +27,12 @@ function signOut(): void {
   }
 }
 
-/* Whether the call throws the ForbiddenError with no message. */
+/* Whether the call throws the AuthError a missing sign in gives. */
 async function forbidden(call: () => unknown): Promise<boolean> {
   try {
     await call();
   } catch (error) {
-    return error instanceof ForbiddenError && error.message === "";
+    return error instanceof AuthError;
   }
 
   return false;
