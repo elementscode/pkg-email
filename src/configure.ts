@@ -1,4 +1,4 @@
-import { ForbiddenError, ValidationError } from "@elements/app";
+import { ForbiddenError, ValidationError, session } from "@elements/app";
 import { BounceEvent, ComplaintEvent, EmailAction } from "./models";
 
 /**
@@ -103,6 +103,15 @@ const DEFAULTS: Required<EmailOptions> = {
   topics: {},
 };
 
+/*
+ * The actions a person who is not signed in may be allowed by the app's
+ * hook. There are none: both actions are for the staff pages. The
+ * unsubscribe page and its two @rpc functions ask for no action, because
+ * the signed token of the link is the permission, and the Amazon SNS route
+ * asks for none, because it verifies Amazon's signature and the topic.
+ */
+const PUBLIC_ACTIONS: EmailAction[] = [];
+
 let options: Required<EmailOptions> = DEFAULTS;
 
 let hooks: EmailHooks = {};
@@ -163,6 +172,7 @@ export function emailHooks(): EmailHooks {
 
 /**
  * Throws unless the app's `authorize` hook returns `true` for the action.
+ * With nobody signed in it throws `ForbiddenError` and does not ask the hook.
  * A hook that returns `false` or nothing throws `ForbiddenError`. With no
  * hook, the `ForbiddenError` has a message that says to pass one. An error
  * the hook throws is thrown unchanged, so an `AuthError` still sends a
@@ -186,6 +196,11 @@ export async function authorizeAsync(action: EmailAction): Promise<void> {
   // The one message kept says what an app with no hook has to do.
   if (!hooks.authorize) {
     throw new ForbiddenError("@elements/email: pass an authorize function to email.configure() to allow access.");
+  }
+
+  // Nobody is signed in: the package refuses, and the hook is not asked.
+  if (!PUBLIC_ACTIONS.includes(action) && !session.isLoggedIn()) {
+    throw new ForbiddenError();
   }
 
   if ((await hooks.authorize(action)) !== true) {

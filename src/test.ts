@@ -1,4 +1,15 @@
-import { Email, ForbiddenError, NotFoundError, Request, Response, ValidationError, db, test, equal } from "@elements/app";
+import {
+  Email,
+  ForbiddenError,
+  NotFoundError,
+  Request,
+  Response,
+  ValidationError,
+  db,
+  equal,
+  session,
+  test,
+} from "@elements/app";
 import { createSign, generateKeyPairSync } from "#crypto";
 import { EmailHooks, EmailOptions, NoSigningSecretError, authorize, configure, emailOptions } from "./configure";
 import { WebhookOutcome, handleEvent, receiveNotification } from "./events";
@@ -77,6 +88,9 @@ let sent: string[] = [];
 /* Sets the options, and returns the list of what email() was given. */
 function setUp(opts: EmailOptions = {}, hooks: EmailHooks = {}): string[] {
   sent = [];
+
+  // The staff pages and their functions refuse a person who is not signed in.
+  session.login(ADA);
 
   configure({ ...OPTIONS, ...opts }, {
     authorize: () => true,

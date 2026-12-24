@@ -1,4 +1,4 @@
-import { ForbiddenError, Request, Response, test, equal } from "@elements/app";
+import { ForbiddenError, Request, Response, equal, session, test } from "@elements/app";
 import { EmailOptions, configure } from "./configure";
 import { EmailAction } from "./models";
 import loadMessages from "./pages/messages";
@@ -19,6 +19,8 @@ const REQ = { params: {}, query: {} } as unknown as Request;
 const RES = {} as Response;
 
 const REFUSED = "refused after a wait";
+
+const STAFF = "0193e4a0-0000-7000-8000-00000000b001";
 
 /* Whether the call throws the ForbiddenError with no message that the
    package throws when the hook's answer is not true. */
@@ -64,6 +66,9 @@ test("async hooks", () => {
   test("an authorize hook that refuses after a wait refuses both pages and both functions, and nothing is written", async () => {
     const { suppression } = suppress("ada@example.com");
 
+    // The hook is asked only for a person who is signed in.
+    session.login(STAFF);
+
     configure(OPTIONS, { authorize: refuseLater(EmailAction.ReadLog, EmailAction.ManageSuppressions) });
 
     equal(await thrown(() => loadMessages(REQ, RES)), REFUSED);
@@ -76,6 +81,8 @@ test("async hooks", () => {
   });
 
   test("the suppressions page says the session may not manage them when the hook refuses after a wait", async () => {
+    session.login(STAFF);
+
     configure(OPTIONS, { authorize: refuseLater(EmailAction.ManageSuppressions) });
 
     equal(loadSuppressions(REQ, RES).canManage, false);
@@ -89,6 +96,7 @@ test("async hooks", () => {
     // An app written before the hook had to return true passes one like this.
     const nothing = (() => {}) as unknown as (asked: EmailAction) => boolean;
 
+    session.login(STAFF);
     configure(OPTIONS, { authorize: nothing });
 
     equal(await forbidden(() => loadMessages(REQ, RES)), true);
@@ -97,6 +105,8 @@ test("async hooks", () => {
   });
 
   test("an async hook that returns true is allowed", async () => {
+    session.login(STAFF);
+
     configure(OPTIONS, {
       authorize: async () => {
         await Promise.resolve();
@@ -111,6 +121,8 @@ test("async hooks", () => {
   });
 
   test("an async hook that returns false is refused", async () => {
+    session.login(STAFF);
+
     configure(OPTIONS, {
       authorize: async () => {
         await Promise.resolve();
