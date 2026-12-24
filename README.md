@@ -61,9 +61,7 @@ import { Layout } from "@elements/email/emails/layout/template";
   layout: LayoutData,
   name: string,
 )>
-  <head>
-    <title>Welcome</title>
-  </head>
+  <head><title>Welcome</title></head>
   <body class="email welcome">
     <Layout data={layout}>
       <p>Welcome, {name}.</p>
@@ -114,18 +112,20 @@ export default function route(req: Request, res: Response) {
 ```
 
 ```ehtml app/pages/email/messages/template.ehtml
-import "#app/shared/styles/page.css";
+import "./style.css";
 import type { MessagesData } from "@elements/email/pages/messages";
 import { Messages } from "@elements/email/pages/messages/template";
 
 <html lang="en" (data: MessagesData)>
-  <head>
-    <title>{data.title}</title>
-  </head>
+  <head><title>{data.title}</title></head>
   <body>
     <Messages {data} />
   </body>
 </html>
+```
+
+```css app/pages/email/messages/style.css
+@import "#app/shared/styles/page.css";
 ```
 
 No template takes `links`. The other two pages are written the same way, and
