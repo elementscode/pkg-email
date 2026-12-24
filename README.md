@@ -297,21 +297,21 @@ function sendIssue(issue: Issue, reader: Reader) {
 Imported from `@elements/email`. Each has the `@server` build tag unless it
 is marked `@rpc`.
 
-| Function | Result |
-|---|---|
-| `findMessage(id)`, `findMessageByKey(idempotencyKey)` | One message, or null. |
-| `listMessages(filter?): MessagePage` | `{ messages, total, page, pages }`. The filter is `{ status?, address?, page? }`. |
-| `isSuppressed(address): boolean`, `findSuppression(address)` | Whether an address is on the suppression list, and its row. |
-| `suppress(address, reason?, messageId?)` | Adds an address. Returns the row and whether it was added now. |
-| `unsuppress(id): Suppression` | Deletes a suppression's row and returns it. |
-| `listSuppressions(filter?): SuppressionPage` | One page, the latest first. The filter is `{ address?, page? }`. |
-| `isSubscribed(address, topic?): boolean` | Whether marketing mail of the topic may be sent to the address. An address with no row has never unsubscribed. |
-| `unsubscribe({ address, topic }): Subscription` | Unsubscribes from a topic, or from all marketing mail with a null topic. |
-| `resubscribe({ address, topic }): Subscription` | Subscribes again. With a topic, the answer for all marketing mail is set to subscribed too. |
-| `signToken({ address, topic }): string`, `readToken(token)` | The signed token of an unsubscribe link, and the address and topic of a token (null when it is not valid). |
-| `receiveNotification(body): WebhookOutcome`, `verifySnsMessage(message): boolean`, `handleEvent(event): void` | The steps of the webhook route: read the request's bytes, check the SNS signature and topic, and record one Amazon SES event. |
-| `addSuppression(address): Suppression`, `removeSuppression(id): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. |
-| `unsubscribeWithToken(token, all?): Subscription`, `resubscribeWithToken(token): Subscription` | `@rpc`. They call no `authorize`: the signed token is the permission. |
+| Function | Result | Access |
+|---|---|---|
+| `findMessage(id)`, `findMessageByKey(idempotencyKey)` | One message, or null. | the caller authorizes |
+| `listMessages(filter?): MessagePage` | `{ messages, total, page, pages }`. The filter is `{ status?, address?, page? }`. | the caller authorizes |
+| `isSuppressed(address): boolean`, `findSuppression(address)` | Whether an address is on the suppression list, and its row. | the caller authorizes |
+| `suppress(address, reason?, messageId?)` | Adds an address. Returns the row and whether it was added now. | the caller authorizes |
+| `unsuppress(id): Suppression` | Deletes a suppression's row and returns it. | the caller authorizes |
+| `listSuppressions(filter?): SuppressionPage` | One page, the latest first. The filter is `{ address?, page? }`. | the caller authorizes |
+| `isSubscribed(address, topic?): boolean` | Whether marketing mail of the topic may be sent to the address. An address with no row has never unsubscribed. | the caller authorizes |
+| `unsubscribe({ address, topic }): Subscription` | Unsubscribes from a topic, or from all marketing mail with a null topic. | the caller authorizes |
+| `resubscribe({ address, topic }): Subscription` | Subscribes again. With a topic, the answer for all marketing mail is set to subscribed too. | the caller authorizes |
+| `signToken({ address, topic }): string`, `readToken(token)` | The signed token of an unsubscribe link, and the address and topic of a token (null when it is not valid). | the caller authorizes |
+| `receiveNotification(body): WebhookOutcome`, `verifySnsMessage(message): boolean`, `handleEvent(event): void` | The steps of the webhook route: read the request's bytes, check the SNS signature and topic, and record one Amazon SES event. | the caller authorizes |
+| `addSuppression(address): Suppression`, `removeSuppression(id): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. | checks access itself |
+| `unsubscribeWithToken(token, all?): Subscription`, `resubscribeWithToken(token): Subscription` | `@rpc`. The signed token is the permission. | checks access itself |
 
 ## Webhooks
 
@@ -375,19 +375,19 @@ this list that it has a time for: `complained`, `bounced`, `delivered`,
 none. `vendor` and `vendorId` are null until the first notification about
 the message arrives.
 
-## Enums
+## Values
 
-Each Postgres enum has a TypeScript enum with the same labels, exported from
-`@elements/email` and `@elements/email/models`. `SendOutcome` (`sent`,
-`duplicate`, `suppressed`, `unsubscribed`) is not stored.
+Each column with a list of values has a TypeScript enum with the same values,
+exported from `@elements/email` and `@elements/email/models`. `SendOutcome`
+(`sent`, `duplicate`, `suppressed`, `unsubscribed`) is not stored.
 
-| Postgres type | TypeScript enum | Labels |
+| Column | TypeScript enum | Values |
 |---|---|---|
-| `email.messageKind` | `MessageKind` | `transactional`, `marketing` |
-| `email.messageStatus` | `MessageStatus` | `queued`, `sent`, `delivered`, `bounced`, `complained`, `failed`, `suppressed`, `unsubscribed` |
-| `email.bounceKind` | `BounceKind` | `permanent`, `transient`, `undetermined` |
-| `email.suppressionReason` | `SuppressionReason` | `bounce`, `complaint`, `manual` |
-| `email.subscriptionStatus` | `SubscriptionStatus` | `subscribed`, `unsubscribed` |
+| `messages.kind` | `MessageKind` | `transactional`, `marketing` |
+| `messages.status` | `MessageStatus` | `queued`, `sent`, `delivered`, `bounced`, `complained`, `failed`, `suppressed`, `unsubscribed` |
+| `messages.bounceKind` | `BounceKind` | `permanent`, `transient`, `undetermined` |
+| `suppressions.reason` | `SuppressionReason` | `bounce`, `complaint`, `manual` |
+| `subscriptions.status` | `SubscriptionStatus` | `subscribed`, `unsubscribed` |
 
 ## Tests
 
