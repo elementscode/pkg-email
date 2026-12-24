@@ -79,6 +79,31 @@ function messageOf(event: SesEvent): Message | null {
   return message;
 }
 
+/* Puts the addresses of one event on the suppression list, and returns for
+   each address, in the order given, whether it was added now. The
+   addresses are written in address order whatever order the event lists
+   them in. Each new address is held until the event's transaction ends, so
+   two events that listed the same new addresses in opposite orders would
+   each wait for the other, and Postgres would stop one with "deadlock
+   detected". */
+function suppressEach(addresses: string[], reason: SuppressionReason, messageId: string | null): boolean[] {
+  const added = addresses.map(() => false);
+
+  const inAddressOrder = addresses.map((unused, at) => at).sort((a, b) => {
+    if (addresses[a] === addresses[b]) {
+      return a - b;
+    }
+
+    return addresses[a] < addresses[b] ? -1 : 1;
+  });
+
+  for (const at of inAddressOrder) {
+    added[at] = suppress(addresses[at], reason, messageId).added;
+  }
+
+  return added;
+}
+
 async function onBounce(event: SesEvent, message: Message | null): Promise<void> {
   const bounce = event.bounce;
 
@@ -90,25 +115,23 @@ async function onBounce(event: SesEvent, message: Message | null): Promise<void>
   const recipients = bounce.bouncedRecipients ?? [];
   const said = recipients.map((recipient) => recipient.diagnosticCode ?? "").find((code) => code !== "") ?? null;
   const recorded = message ? recordBounced(message.id, kind, said, timeOf(bounce.timestamp)) : null;
+  const addresses = recipients.map((recipient) => normalizeAddress(recipient.emailAddress));
 
-  for (const recipient of recipients) {
-    const address = normalizeAddress(recipient.emailAddress);
-    let added = false;
+  // Only a permanent bounce suppresses. A full mailbox or a busy server
+  // is a transient bounce, and the next message may arrive.
+  const added = kind === BounceKind.Permanent
+    ? suppressEach(addresses, SuppressionReason.Bounce, message?.id ?? null)
+    : addresses.map(() => false);
 
-    // Only a permanent bounce suppresses. A full mailbox or a busy server
-    // is a transient bounce, and the next message may arrive.
-    if (kind === BounceKind.Permanent) {
-      added = suppress(address, SuppressionReason.Bounce, message?.id ?? null).added;
-    }
-
+  for (const [at, address] of addresses.entries()) {
     // The hook is told of the first report only. Amazon SNS can deliver a
     // notification more than once.
-    if (recorded ? recorded.first : added) {
+    if (recorded ? recorded.first : added[at]) {
       await emailHooks().onBounced?.({
         address,
         kind,
         message: recorded?.message ?? null,
-        suppressed: added,
+        suppressed: added[at],
       });
     }
   }
@@ -123,11 +146,11 @@ async function onComplaint(event: SesEvent, message: Message | null): Promise<vo
 
   const recorded = message ? recordComplained(message.id, timeOf(complaint.timestamp)) : null;
 
-  for (const recipient of complaint.complainedRecipients ?? []) {
-    const address = normalizeAddress(recipient.emailAddress);
-    const added = suppress(address, SuppressionReason.Complaint, message?.id ?? null).added;
+  const addresses = (complaint.complainedRecipients ?? []).map((recipient) => normalizeAddress(recipient.emailAddress));
+  const added = suppressEach(addresses, SuppressionReason.Complaint, message?.id ?? null);
 
-    if (recorded ? recorded.first : added) {
+  for (const [at, address] of addresses.entries()) {
+    if (recorded ? recorded.first : added[at]) {
       await emailHooks().onComplained?.({
         address,
         message: recorded?.message ?? null,
