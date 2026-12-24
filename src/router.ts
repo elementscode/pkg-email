@@ -1,4 +1,5 @@
 import { Router } from "@elements/app";
+import { NOTIFICATION_MAX_BYTES } from "./events";
 import webhook from "./webhook";
 
 /**
@@ -18,8 +19,11 @@ import webhook from "./webhook";
  */
 export const router: Router = new Router();
 
+// The route reads a body of 1 MB at most, which is above the largest
+// message Amazon SNS sends.
 router.route({
   method: "post",
   path: "/sns",
+  maxUpload: NOTIFICATION_MAX_BYTES,
   handler: webhook,
 });

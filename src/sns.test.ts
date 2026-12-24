@@ -1,9 +1,14 @@
 import { test, equal } from "@elements/app";
 import { createSign, generateKeyPairSync } from "#crypto";
 import { configure } from "./configure";
-import { WebhookOutcome, receiveNotification } from "./events";
+import { NOTIFICATION_MAX_BYTES, WebhookOutcome, receiveNotification } from "./events";
+import { MessageKind } from "./models";
+import { MESSAGE_TAG } from "./outgoing";
+import { findSuppression, isSuppressed, send, unsuppress } from "./services";
 import {
   SnsMessage,
+  certificatePathOf,
+  certificatesKept,
   confirmSubscription,
   forgetCertificates,
   isSnsUrl,
@@ -198,6 +203,160 @@ test("sns", () => {
     equal(await verifySnsMessage(otherRegion), false);
     equal(await verifySnsMessage(plain), false);
     equal(fetched.length, 0);
+  });
+
+  test("a certificate address with a query, a fragment or another path is refused and nothing is fetched", async () => {
+    const fetched = setUp();
+
+    const addresses = [
+      `${CERT_URL}?n=1`,
+      `${CERT_URL}?`,
+      `${CERT_URL}#n=1`,
+      "https://sns.us-east-1.amazonaws.com/cert.pem",
+      "https://sns.us-east-1.amazonaws.com/",
+      "https://sns.us-east-1.amazonaws.com/?Action=GetTopicAttributes&TopicArn=arn%3Aaws%3Asns%3Aus-east-1%3A1%3Ax&X-Amz-Signature=0",
+      "https://sns.us-east-1.amazonaws.com/x/SimpleNotificationService-0123456789abcdef.pem",
+      "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-0123456789abcdef.pem/x",
+      "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-0123456789ABCDEF.pem",
+      "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-.pem",
+      "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-0123456789abcdef.pem%3Fn=1",
+      "https://sns.us-east-1.amazonaws.com/%2e%2e/SimpleNotificationService-0123456789abcdef.pem",
+      `https://sns.us-east-1.amazonaws.com/SimpleNotificationService-${"a".repeat(200000)}.pem`,
+    ];
+
+    for (const address of addresses) {
+      equal([address.slice(0, 120), certificatePathOf(address, "us-east-1")], [address.slice(0, 120), null]);
+      equal(await verifySnsMessage(sign(notification({ SigningCertURL: address }))), false);
+    }
+
+    // A counter in the query string is one address each time, and none is fetched.
+    for (let counter = 0; counter < 50; counter++) {
+      equal(await verifySnsMessage(notification({ SigningCertURL: `${CERT_URL}?n=${counter}`, Signature: "AAAA" })), false);
+    }
+
+    equal(fetched, []);
+    equal(certificatesKept(), 0);
+    equal(certificatePathOf(CERT_URL, "us-east-1"), "/SimpleNotificationService-0123456789abcdef.pem");
+  });
+
+  test("a message forged with an attacker's key and certificate address is refused, and suppresses nothing", async () => {
+    const fetched = setUp();
+    const victim = `victim.${crypto.randomUUID().slice(0, 8)}@snstest.example`;
+
+    const bounce = JSON.stringify({
+      eventType: "Bounce",
+      mail: { messageId: "forged-0001", destination: [victim] },
+      bounce: { bounceType: "Permanent", bouncedRecipients: [{ emailAddress: victim }] },
+    });
+
+    const addresses = [
+      "https://attacker.example/SimpleNotificationService-0123456789abcdef.pem",
+      "https://sns.us-east-1.amazonaws.com/?Action=GetTopicAttributes&TopicArn=arn%3Aaws%3Asns%3Aus-east-1%3A999999999999%3Akey",
+      `${CERT_URL}?key=attacker`,
+      CERT_URL,
+    ];
+
+    for (const address of addresses) {
+      const forged = sign(notification({ Message: bounce, SigningCertURL: address }), SOMEONE_ELSE.privateKey);
+
+      equal(await receiveNotification(JSON.stringify(forged)), WebhookOutcome.Refused);
+    }
+
+    equal(isSuppressed(victim), false);
+    equal(fetched, [CERT_URL], "only the certificate's own address was fetched, for the last message");
+  });
+
+  test("the newest four certificates are kept, and an address that answers with no certificate is not kept", async () => {
+    const fetched: string[] = [];
+
+    forgetCertificates();
+
+    configure({ snsTopicArn: TOPIC, signingSecret: "secret-one" }, {
+      fetch: async (url) => {
+        fetched.push(url);
+
+        if (url.endsWith("-dead.pem")) {
+          throw new Error("404");
+        }
+
+        return url.endsWith("-beef.pem") ? "<html>not a certificate</html>" : PEM;
+      },
+    });
+
+    const at = (hex: string): string => `https://sns.us-east-1.amazonaws.com/SimpleNotificationService-${hex}.pem`;
+
+    for (const hex of ["a1", "a2", "a3", "a4", "a5", "a6"]) {
+      equal(await verifySnsMessage(sign(notification({ SigningCertURL: at(hex) }))), true);
+    }
+
+    equal(certificatesKept(), 4);
+    equal(await verifySnsMessage(sign(notification({ SigningCertURL: at("dead") }))), false);
+    equal(await verifySnsMessage(sign(notification({ SigningCertURL: at("beef") }))), false);
+    equal(certificatesKept(), 4);
+
+    fetched.length = 0;
+
+    equal(await verifySnsMessage(sign(notification({ SigningCertURL: at("a6") }))), true);
+    equal(await verifySnsMessage(sign(notification({ SigningCertURL: at("a3") }))), true);
+    equal(fetched, [], "a kept certificate is not fetched again");
+    equal(await verifySnsMessage(sign(notification({ SigningCertURL: at("a1") }))), true);
+    equal(fetched, [at("a1")], "the oldest was dropped");
+  });
+
+  test("a body over 1 MB is refused before it is parsed, and a signed body under it is handled", async () => {
+    const fetched = setUp();
+    const large = JSON.stringify(sign(notification({ Message: `{"eventType":"Send","pad":"${"x".repeat(NOTIFICATION_MAX_BYTES)}"}` })));
+    const small = JSON.stringify(sign(notification()));
+
+    equal(large.length > NOTIFICATION_MAX_BYTES, true);
+    equal(await receiveNotification(large), WebhookOutcome.Refused);
+    equal(await receiveNotification(Buffer.from(large, "utf8")), WebhookOutcome.Refused);
+    equal(fetched, [], "nothing of the large body was read");
+    equal(await receiveNotification(small), WebhookOutcome.Handled);
+  });
+
+  test("a signed bounce sent a second time does not put back an address a person took off the list", async () => {
+    setUp();
+
+    const known = `known.${crypto.randomUUID().slice(0, 8)}@snstest.example`;
+    const unknown = `unknown.${crypto.randomUUID().slice(0, 8)}@snstest.example`;
+
+    const sent = send({
+      to: known,
+      subject: "Your receipt",
+      kind: MessageKind.Transactional,
+      idempotencyKey: `sns:${crypto.randomUUID()}`,
+      body: { toHtml: () => "<p>receipt</p>", toText: () => "receipt" },
+    }).message;
+
+    const bounceOf = (address: string, tags: Record<string, string[]>, id: string): string => {
+      return JSON.stringify(sign(notification({
+        MessageId: id,
+        Message: JSON.stringify({
+          eventType: "Bounce",
+          mail: { messageId: `ses-${id}`, destination: [address], tags },
+          bounce: { bounceType: "Permanent", bouncedRecipients: [{ emailAddress: address }] },
+        }),
+      })));
+    };
+
+    // A bounce of a message of this database, and one of a message it does not hold.
+    const first = bounceOf(known, { [MESSAGE_TAG]: [sent.id] }, crypto.randomUUID());
+    const second = bounceOf(unknown, {}, crypto.randomUUID());
+
+    for (const [body, address] of [[first, known], [second, unknown]]) {
+      equal(await receiveNotification(body), WebhookOutcome.Handled);
+      equal(isSuppressed(address), true);
+
+      unsuppress(findSuppression(address)!.id);
+
+      equal(await receiveNotification(body), WebhookOutcome.Handled);
+      equal([address, isSuppressed(address)], [address, false]);
+    }
+
+    // Another bounce of the unknown message's address, in a new notification, suppresses.
+    equal(await receiveNotification(bounceOf(unknown, {}, crypto.randomUUID())), WebhookOutcome.Handled);
+    equal(isSuppressed(unknown), true);
   });
 
   test("a type Amazon SNS does not send is refused", async () => {

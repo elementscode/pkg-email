@@ -24,6 +24,20 @@ test("token", () => {
     equal(readToken(token), { address: "ada@example.com", topic: "newsletter" });
   });
 
+  test("the purpose is signed with the payload: the secret's signature of the payload alone is not a token", () => {
+    configure({ signingSecret: "secret-one" });
+
+    const payload = signToken({ address: "ada@example.com", topic: "newsletter" }).split(".")[0];
+    const bare = createHmac("sha256", "secret-one").update(payload).digest("base64url");
+    const other = createHmac("sha256", "secret-one").update(`another purpose\n${payload}`).digest("base64url");
+    const own = createHmac("sha256", "secret-one").update(`@elements/email unsubscribe v1\n${payload}`).digest("base64url");
+
+    equal(readToken(`${payload}.${bare}`), null);
+    equal(readToken(`${payload}.${other}`), null);
+    equal(readToken(`${payload}.${own}`), { address: "ada@example.com", topic: "newsletter" });
+    equal(readToken(`${"a".repeat(200000)}.${own}`), null);
+  });
+
   test("a token for all marketing mail reads back with a null topic", () => {
     configure({ signingSecret: "secret-one" });
 

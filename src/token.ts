@@ -14,8 +14,17 @@ function secret(): string {
   return value;
 }
 
+/* The most characters a token has: an address of 254 characters and a topic
+   as base64url JSON, with the signature, are under 1,000. */
+const TOKEN_MAX_LENGTH = 2000;
+
+/* What the token is for. It is signed with the payload, so a text signed
+   with the same secret for any other purpose is not an unsubscribe token,
+   and an unsubscribe token is good for nothing else. */
+const PURPOSE = "@elements/email unsubscribe v1";
+
 function signature(payload: string): Buffer {
-  return createHmac("sha256", secret()).update(payload).digest();
+  return createHmac("sha256", secret()).update(`${PURPOSE}\n${payload}`).digest();
 }
 
 /**
@@ -47,7 +56,7 @@ export function signToken(scope: UnsubscribeScope): string {
  * @server
  */
 export function readToken(token: string | undefined | null): UnsubscribeScope | null {
-  if (!token) {
+  if (typeof token !== "string" || token === "" || token.length > TOKEN_MAX_LENGTH) {
     return null;
   }
 

@@ -1,6 +1,6 @@
 import { db } from "@elements/app";
 import { emailHooks } from "./configure";
-import { BounceKind, Message, SuppressionReason, normalizeAddress } from "./models";
+import { BounceKind, Message, SuppressionReason, VENDOR, normalizeAddress } from "./models";
 import { MESSAGE_TAG } from "./outgoing";
 import {
   findMessage,
@@ -104,7 +104,33 @@ function suppressEach(addresses: string[], reason: SuppressionReason, messageId:
   return added;
 }
 
-async function onBounce(event: SesEvent, message: Message | null): Promise<void> {
+/* Whether this is the first time the notification with an id is handled,
+   for an event about a message this database does not hold. Its id is
+   written to email.notifications in the event's transaction, so the same
+   notification sent a second time, by Amazon SNS or by anyone who kept a
+   copy, is not the first. With no id, as when an app calls handleEvent
+   itself, every call is the first. */
+function firstNotice(notificationId: string | null): boolean {
+  if (notificationId === null) {
+    return true;
+  }
+
+  const added = db.query<{ id: string }>`
+    insert into email.notifications (
+      vendor,
+      vendorId
+    ) values (
+      ${VENDOR},
+      ${notificationId}
+    )
+    on conflict (vendor, vendorId) do nothing
+    returning id
+  `.first();
+
+  return added !== undefined;
+}
+
+async function onBounce(event: SesEvent, message: Message | null, notificationId: string | null): Promise<void> {
   const bounce = event.bounce;
 
   if (!bounce) {
@@ -117,9 +143,13 @@ async function onBounce(event: SesEvent, message: Message | null): Promise<void>
   const recorded = message ? recordBounced(message.id, kind, said, timeOf(bounce.timestamp)) : null;
   const addresses = recipients.map((recipient) => normalizeAddress(recipient.emailAddress));
 
+  // Only the first report of a bounce suppresses, so a notification that
+  // arrives again does not put back an address a person took off the list.
+  const first = recorded ? recorded.first : firstNotice(notificationId);
+
   // Only a permanent bounce suppresses. A full mailbox or a busy server
   // is a transient bounce, and the next message may arrive.
-  const added = kind === BounceKind.Permanent
+  const added = first && kind === BounceKind.Permanent
     ? suppressEach(addresses, SuppressionReason.Bounce, message?.id ?? null)
     : addresses.map(() => false);
 
@@ -137,7 +167,7 @@ async function onBounce(event: SesEvent, message: Message | null): Promise<void>
   }
 }
 
-async function onComplaint(event: SesEvent, message: Message | null): Promise<void> {
+async function onComplaint(event: SesEvent, message: Message | null, notificationId: string | null): Promise<void> {
   const complaint = event.complaint;
 
   if (!complaint) {
@@ -145,9 +175,13 @@ async function onComplaint(event: SesEvent, message: Message | null): Promise<vo
   }
 
   const recorded = message ? recordComplained(message.id, timeOf(complaint.timestamp)) : null;
+  const first = recorded ? recorded.first : firstNotice(notificationId);
 
   const addresses = (complaint.complainedRecipients ?? []).map((recipient) => normalizeAddress(recipient.emailAddress));
-  const added = suppressEach(addresses, SuppressionReason.Complaint, message?.id ?? null);
+
+  const added = first
+    ? suppressEach(addresses, SuppressionReason.Complaint, message?.id ?? null)
+    : addresses.map(() => false);
 
   for (const [at, address] of addresses.entries()) {
     if (recorded ? recorded.first : added[at]) {
@@ -165,11 +199,15 @@ async function onComplaint(event: SesEvent, message: Message | null): Promise<vo
  * about. A permanent bounce and a complaint put the address on the
  * suppression list. The record, the suppression and the app's `onBounced`
  * or `onComplained` hook run in one transaction, so a hook that throws
- * rolls back the record, and Amazon SNS sends the notification again.
+ * rolls back the record, and Amazon SNS sends the notification again. Only
+ * the first report of a bounce or a complaint suppresses and calls the
+ * hook: for a message of this database the message's row says whether it
+ * is the first, and for any other message `notificationId` does, the
+ * MessageId of the SNS notification, which is recorded once.
  *
  * @server
  */
-export async function handleEvent(event: SesEvent): Promise<void> {
+export async function handleEvent(event: SesEvent, notificationId: string | null = null): Promise<void> {
   const kind = eventKindOf(event.eventType ?? event.notificationType ?? "");
 
   if (kind === EventKind.Other) {
@@ -188,11 +226,11 @@ export async function handleEvent(event: SesEvent): Promise<void> {
         break;
 
       case EventKind.Bounce:
-        await onBounce(event, message);
+        await onBounce(event, message, notificationId);
         break;
 
       case EventKind.Complaint:
-        await onComplaint(event, message);
+        await onComplaint(event, message, notificationId);
         break;
 
       case EventKind.Reject:
@@ -204,6 +242,14 @@ export async function handleEvent(event: SesEvent): Promise<void> {
     }
   });
 }
+
+/**
+ * The most bytes the webhook reads of one request: 1 MB. Amazon SNS sends a
+ * message of 256 KB at most, and the JSON around it is smaller than that
+ * again. The router gives the route this limit, and `receiveNotification`
+ * refuses a larger body before it parses anything.
+ */
+export const NOTIFICATION_MAX_BYTES = 1_048_576;
 
 /** What the webhook did with a request. */
 export enum WebhookOutcome {
@@ -232,6 +278,11 @@ export enum WebhookOutcome {
 export async function receiveNotification(body: Buffer | string): Promise<WebhookOutcome> {
   let message: SnsMessage;
 
+  // The size is checked before anything is parsed.
+  if (body === undefined || body === null || body.length > NOTIFICATION_MAX_BYTES) {
+    return WebhookOutcome.Refused;
+  }
+
   try {
     message = JSON.parse(typeof body === "string" ? body : body.toString("utf8")) as SnsMessage;
   } catch {
@@ -247,7 +298,10 @@ export async function receiveNotification(body: Buffer | string): Promise<Webhoo
       return (await confirmSubscription(message)) ? WebhookOutcome.Confirmed : WebhookOutcome.Refused;
 
     case SnsType.Notification:
-      await handleEvent(JSON.parse(message.Message) as SesEvent);
+      await handleEvent(
+        JSON.parse(message.Message) as SesEvent,
+        typeof message.MessageId === "string" && message.MessageId !== "" ? message.MessageId.slice(0, 200) : null,
+      );
 
       return WebhookOutcome.Handled;
   }

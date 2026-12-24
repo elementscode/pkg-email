@@ -256,7 +256,7 @@ empty). The unsubscribe link of a marketing message is drawn under the
 | `body` | `EmailBody` | An instance of an email template of the app. |
 | `kind` | `MessageKind`, or `"transactional"` or `"marketing"` | Why the message is sent. |
 | `topic` | `string`, optional | A key the sender defines, such as `newsletter`: lower case letters, digits and dashes. A person can unsubscribe from one topic. |
-| `unsubscribeUrl` | `string`, required for a marketing message | It starts with `http://` or `https://`. `send` puts it in the `List-Unsubscribe` header (RFC 8058). A marketing message without one throws a `ValidationError` and nothing is recorded. |
+| `unsubscribeUrl` | `string`, required for a marketing message | It starts with `http://` or `https://`, is 2,000 characters at most, and has no space, comma or angle bracket. `send` puts it in the `List-Unsubscribe` header (RFC 8058). A marketing message without one throws a `ValidationError` and nothing is recorded. |
 | `userId` | `string`, optional | The id of the app's user, a UUID. |
 | `idempotencyKey` | `string` | The sender's key for this message. A second `send` with the same key sends nothing. |
 
@@ -332,7 +332,9 @@ is marked `@rpc`.
 `@elements/email/router` has one route, `POST /sns`, relative to the path the
 app mounts the router at. The route answers 403 unless the body is an SNS
 message for the topic in `snsTopicArn`, signed by a certificate at
-`sns.<region>.amazonaws.com` for the region in the topic's ARN. The package
+`https://sns.<region>.amazonaws.com/SimpleNotificationService-<hex digits>.pem`
+for the region in the topic's ARN, an address with no query. The route reads
+a body of 1 MB at most. The package keeps the newest four certificates. It
 confirms a `SubscriptionConfirmation`. A `Notification` holds one Amazon SES
 event:
 
@@ -348,7 +350,8 @@ event:
 An event type Amazon SES does not document is answered 500. A permanent
 bounce or a complaint about a message this database does not hold still
 suppresses the address. A notification delivered twice changes nothing the
-second time and calls no hook.
+second time and calls no hook: an address a person took off the suppression
+list stays off it when the same bounce arrives again.
 
 `elements man deploy/email` sets up sending. The events need three more
 steps in the AWS console, in the same AWS region:
@@ -381,6 +384,7 @@ stored.
 |---|---|
 | `email.messages` | `address`, `userId` (null for none, no foreign key), `subject`, `kind`, `topic` (null for none), `idempotencyKey` (unique), `sentAt`, `deliveredAt`, `bouncedAt`, `complainedAt`, `failedAt`, `suppressedAt`, `unsubscribedAt`, `status` (generated), `bounceKind` (null unless bounced), `error`, `vendor` (`ses`), `vendorId` |
 | `email.suppressions` | `address` (unique), `reason`, `messageId` (`on delete set null`), `suppressedAt` |
+| `email.notifications` | `vendor` (`ses`), `vendorId` (the id Amazon SNS gave a notification, unique). One row for each bounce or complaint about a message this database does not hold. |
 | `email.subscriptions` | `address`, `topic` (null for all marketing mail), `status`, `changedAt`. One row for each address and topic. |
 
 Postgres computes `status` from the times. A message has the first state in

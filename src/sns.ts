@@ -108,8 +108,54 @@ export function isSnsUrl(url: string | undefined, region: string): boolean {
     && parsed.password === "";
 }
 
-/* Amazon signs with a few certificates and changes them rarely. Each one
-   fetched is kept by its URL for as long as the process runs. */
+/* The path of a signing certificate at Amazon SNS, such as
+   "/SimpleNotificationService-0123456789abcdef.pem". */
+const CERTIFICATE_PATH = /^\/SimpleNotificationService-[0-9a-f]{1,64}\.pem$/;
+
+/* The most characters a SigningCertURL or a SubscribeURL has. */
+const URL_MAX_LENGTH = 2000;
+
+/**
+ * The path of a signing certificate's URL, or null for a URL the
+ * certificate is not fetched from. The URL is an https address at
+ * `sns.<region>.amazonaws.com` whose path is
+ * `/SimpleNotificationService-<hex digits>.pem`, with no query, no fragment,
+ * no port, no user and no password. An address of the Amazon SNS API, which
+ * has a query, is not a certificate's.
+ *
+ * @server
+ */
+export function certificatePathOf(url: string | undefined, region: string): string | null {
+  if (typeof url !== "string" || url.length > URL_MAX_LENGTH || url.includes("?") || url.includes("#")) {
+    return null;
+  }
+
+  if (!isSnsUrl(url, region)) {
+    return null;
+  }
+
+  const parsed = new URL(url);
+
+  if (parsed.port !== "" || parsed.search !== "" || parsed.hash !== "" || !CERTIFICATE_PATH.test(parsed.pathname)) {
+    return null;
+  }
+
+  // The URL is exactly the host and the path, as written: no escape and no
+  // dot segment that a parser reads as another path.
+  return url === `https://sns.${region}.amazonaws.com${parsed.pathname}` ? parsed.pathname : null;
+}
+
+/* How many signing certificates are kept. Amazon signs with one
+   certificate for a region and changes it rarely, so the newest few are the
+   ones in use, and the oldest is dropped when another is fetched. */
+const CERTIFICATES_KEPT = 4;
+
+/* The most characters a certificate has, and how long a fetch may take. */
+const CERTIFICATE_MAX_LENGTH = 16_000;
+
+const FETCH_TIMEOUT_MS = 5000;
+
+/* The certificates fetched, by the path of their URL, the oldest first. */
 const certificates = new Map<string, string>();
 
 async function fetchText(url: string): Promise<string> {
@@ -119,7 +165,7 @@ async function fetchText(url: string): Promise<string> {
     return await hook(url);
   }
 
-  const response = await fetch(url);
+  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
 
   if (!response.ok) {
     throw new Error(`@elements/email: ${url} answered ${response.status}.`);
@@ -128,18 +174,39 @@ async function fetchText(url: string): Promise<string> {
   return await response.text();
 }
 
-async function certificateAt(url: string): Promise<string> {
-  const kept = certificates.get(url);
+/* The certificate at a path of Amazon SNS in a region, or null when the
+   address does not answer with one. One that was fetched is kept. */
+async function certificateAt(path: string, region: string): Promise<string | null> {
+  const kept = certificates.get(path);
 
   if (kept !== undefined) {
     return kept;
   }
 
-  const pem = await fetchText(url);
+  let pem: string;
 
-  certificates.set(url, pem);
+  try {
+    pem = await fetchText(`https://sns.${region}.amazonaws.com${path}`);
+  } catch {
+    return null;
+  }
+
+  if (typeof pem !== "string" || pem.length > CERTIFICATE_MAX_LENGTH || !pem.trimStart().startsWith("-----BEGIN ")) {
+    return null;
+  }
+
+  if (certificates.size >= CERTIFICATES_KEPT) {
+    certificates.delete(certificates.keys().next().value as string);
+  }
+
+  certificates.set(path, pem);
 
   return pem;
+}
+
+/** How many signing certificates are kept now. A test reads it. */
+export function certificatesKept(): number {
+  return certificates.size;
 }
 
 /** Forgets every signing certificate that was fetched. A test calls it. */
@@ -154,12 +221,14 @@ export function forgetCertificates(): void {
  * - its type is one Amazon SNS sends,
  * - its TopicArn is the `snsTopicArn` option,
  * - its SigningCertURL is an https address at `sns.<region>.amazonaws.com`,
- *   for the region of that topic,
+ *   for the region of that topic, whose path is
+ *   `/SimpleNotificationService-<hex digits>.pem` and which has no query,
  * - its Signature is a signature of the signed fields by that certificate's
  *   key: SHA256 with RSA for SignatureVersion 2 and SHA1 with RSA for 1.
  *
- * A message with no signature, or with a certificate at another host, is
- * refused before anything is fetched.
+ * A message with no signature, or with a certificate at any other address,
+ * is refused before anything is fetched. A certificate is fetched once and
+ * kept by its path, and the newest four are kept.
  *
  * @server
  */
@@ -179,7 +248,12 @@ export async function verifySnsMessage(message: SnsMessage): Promise<boolean> {
     return false;
   }
 
-  if (!isSnsUrl(message.SigningCertURL, region)) {
+  // The certificate's address is checked before anything is fetched, as
+  // Amazon documents: https, the host of Amazon SNS in the topic's region,
+  // and the path of a certificate with no query.
+  const path = certificatePathOf(message.SigningCertURL, region);
+
+  if (path === null) {
     return false;
   }
 
@@ -198,7 +272,11 @@ export async function verifySnsMessage(message: SnsMessage): Promise<boolean> {
       return false;
   }
 
-  const pem = await certificateAt(message.SigningCertURL);
+  const pem = await certificateAt(path, region);
+
+  if (pem === null) {
+    return false;
+  }
 
   try {
     return createVerify(algorithm).update(stringToSign(message), "utf8").verify(pem, message.Signature, "base64");
@@ -218,7 +296,9 @@ export async function verifySnsMessage(message: SnsMessage): Promise<boolean> {
 export async function confirmSubscription(message: SnsMessage): Promise<boolean> {
   const region = regionOfTopic(emailOptions().snsTopicArn);
 
-  if (region === null || !isSnsUrl(message.SubscribeURL, region)) {
+  const url = message.SubscribeURL;
+
+  if (region === null || typeof url !== "string" || url.length > URL_MAX_LENGTH || !isSnsUrl(url, region)) {
     return false;
   }
 

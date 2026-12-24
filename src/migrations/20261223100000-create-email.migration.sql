@@ -257,3 +257,24 @@ create unique index if not exists subscriptionsAddressAll
 create or replace trigger subscriptionsTouchUpdatedAt
   before update on email.subscriptions
   for each row execute function email.touchUpdatedAt();
+
+-- The notifications of a bounce or a complaint about a message this
+-- database does not hold, each once, by the id the mail service gave the
+-- notification. The same notification sent a second time finds its row, so
+-- it suppresses no address a second time. A bounce of a message in
+-- email.messages needs no row here: the message's bouncedAt says it was
+-- reported.
+create table if not exists email.notifications (
+  id uuid primary key default uuidGenerateV7(),
+  createdAt timestamptz not null default now(),
+  updatedAt timestamptz not null default now(),
+  vendor text not null check (vendor <> ''),
+  vendorId text not null check (vendorId <> '')
+);
+
+create unique index if not exists notificationsVendor
+  on email.notifications (vendor, vendorId);
+
+create or replace trigger notificationsTouchUpdatedAt
+  before update on email.notifications
+  for each row execute function email.touchUpdatedAt();
