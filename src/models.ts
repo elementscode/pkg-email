@@ -286,6 +286,39 @@ export function reasonName(reason: SuppressionReason): string {
   return REASON_NAMES[reason];
 }
 
+/** The most characters an email address has. */
+export const MAILBOX_MAX_LENGTH = 254;
+
+/*
+ * A character a mail program reads as more than one address, a name, a
+ * comment or a new header line: whitespace, a control character, a comma,
+ * a semicolon, a colon, angle and square brackets, parentheses, a double
+ * quote and a backslash.
+ */
+const NOT_IN_A_MAILBOX = /[\s\u0000-\u001f\u007f-\u009f\u2028\u2029,;:<>()[\]"\\]/;
+
+/**
+ * Whether the text is exactly one email address: at most 254 characters,
+ * one `@` with text on both sides, and no whitespace, control character,
+ * comma, semicolon, colon, bracket, parenthesis, double quote or backslash.
+ * `"a@x.test, b@y.test"` and an address followed by a new line are not.
+ * The text is checked as given, so a caller trims it first.
+ */
+export function isMailbox(text: unknown): text is string {
+  if (typeof text !== "string" || text.length > MAILBOX_MAX_LENGTH || NOT_IN_A_MAILBOX.test(text)) {
+    return false;
+  }
+
+  const at = text.indexOf("@");
+
+  return at > 0 && at === text.lastIndexOf("@") && at < text.length - 1;
+}
+
+/** Whether the text holds a control character, such as a new line or a tab. */
+export function hasControlCharacter(text: string): boolean {
+  return /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text);
+}
+
 /** An address as the tables hold it: trimmed and in lower case. */
 export function normalizeAddress(address: string): string {
   return address.trim().toLowerCase();

@@ -1,6 +1,6 @@
 import { ValidationError } from "@elements/app";
 import { authorize } from "./configure";
-import { EmailAction, Subscription, Suppression, SuppressionReason } from "./models";
+import { EmailAction, Subscription, Suppression, SuppressionReason, isMailbox, normalizeAddress } from "./models";
 import { resubscribe, suppress, unsubscribe, unsuppress } from "./services";
 import { readToken } from "./token";
 
@@ -25,7 +25,7 @@ export function removeSuppression(id: string): Suppression {
 export function addSuppression(address: string): Suppression {
   authorize(EmailAction.ManageSuppressions);
 
-  if (!address.includes("@")) {
+  if (typeof address !== "string" || !isMailbox(normalizeAddress(address))) {
     throw new ValidationError("Enter an email address.");
   }
 

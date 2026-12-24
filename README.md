@@ -237,7 +237,7 @@ empty). The unsubscribe link of a marketing message is drawn under the
 
 | Field | Type | Meaning |
 |---|---|---|
-| `to` | `string` | One address with no name. Send once for each person. |
+| `to` | `string` | One address with no name, of at most 254 characters, that `isMailbox` accepts. Send once for each person. |
 | `subject` | `string` | One line. |
 | `body` | `EmailBody` | An instance of an email template of the app. |
 | `kind` | `MessageKind`, or `"transactional"` or `"marketing"` | Why the message is sent. |
@@ -310,6 +310,7 @@ is marked `@rpc`.
 | `resubscribe({ address, topic }): Subscription` | Subscribes again. With a topic, the answer for all marketing mail is set to subscribed too. | the caller authorizes |
 | `signToken({ address, topic }): string`, `readToken(token)` | The signed token of an unsubscribe link, and the address and topic of a token (null when it is not valid). | the caller authorizes |
 | `receiveNotification(body): WebhookOutcome`, `verifySnsMessage(message): boolean`, `handleEvent(event): void` | The steps of the webhook route: read the request's bytes, check the SNS signature and topic, and record one Amazon SES event. | the caller authorizes |
+| `isMailbox(text): boolean` | Whether the text is exactly one email address: at most 254 characters, one `@` with text on both sides, and no whitespace, control character, comma, semicolon, colon, bracket, parenthesis, double quote or backslash. `send` checks `to` with it, `configure` checks `fromAddress` and `replyTo`, and an app or a package checks each address a person types with it before storing the address. Also exported from `@elements/email/models`, for a template. | reads no data |
 | `addSuppression(address): Suppression`, `removeSuppression(id): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. | checks access itself |
 | `unsubscribeWithToken(token, all?): Subscription`, `resubscribeWithToken(token): Subscription` | `@rpc`. The signed token is the permission. | checks access itself |
 

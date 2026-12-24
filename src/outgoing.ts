@@ -1,6 +1,6 @@
 import { ValidationError } from "@elements/app";
 import { emailOptions } from "./configure";
-import { LayoutData, MessageKind, OutgoingMessage, normalizeAddress } from "./models";
+import { LayoutData, MessageKind, OutgoingMessage, hasControlCharacter, normalizeAddress } from "./models";
 
 /** The name of the Amazon SES message tag that holds the id of a message's row. */
 export const MESSAGE_TAG = "emailMessageId";
@@ -28,7 +28,9 @@ function fromHeader(): string | undefined {
     return fromAddress;
   }
 
-  return `"${fromName.replace(/["\\\r\n]/g, "")}" <${fromAddress}>`;
+  // The name is written between quotes with no quote, backslash, angle
+  // bracket or control character, so the header has one name and one address.
+  return `"${fromName.replace(/["\\<>\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "")}" <${fromAddress}>`;
 }
 
 /**
@@ -47,7 +49,8 @@ export function linkFor(message: Pick<OutgoingMessage, "kind" | "unsubscribeUrl"
 
   const link = (message.unsubscribeUrl ?? "").trim();
 
-  if (!/^https?:\/\/\S+$/.test(link)) {
+  // The link is written between angle brackets in a header, so it has none.
+  if (!/^https?:\/\/[^\s<>]+$/.test(link) || hasControlCharacter(link)) {
     throw new ValidationError(
       "@elements/email: a marketing message needs an unsubscribeUrl, the whole address of the app's unsubscribe page with the token of signToken().",
     );

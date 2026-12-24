@@ -1,5 +1,5 @@
 import { ForbiddenError, ValidationError, session } from "@elements/app";
-import { BounceEvent, ComplaintEvent, EmailAction } from "./models";
+import { BounceEvent, ComplaintEvent, EmailAction, isMailbox } from "./models";
 
 /**
  * Plain values from the app's config.jsoc, passed as `config.emailPackage`
@@ -153,6 +153,15 @@ export function configure(opts?: EmailOptions, fns?: EmailHooks): void {
   next.configurationSet = blankToNull(next.configurationSet);
   next.snsTopicArn = blankToNull(next.snsTopicArn);
   next.signingSecret = blankToNull(next.signingSecret);
+  // Each is the one address of a header of every message.
+  if (next.fromAddress !== null && !isMailbox(next.fromAddress)) {
+    throw new ValidationError("@elements/email: fromAddress is one email address with no name, such as hello@example.com.");
+  }
+
+  if (next.replyTo !== null && !isMailbox(next.replyTo)) {
+    throw new ValidationError("@elements/email: replyTo is one email address with no name, such as hello@example.com.");
+  }
+
   next.logoUrl = blankToNull(next.logoUrl);
   next.postalAddress = blankToNull(next.postalAddress);
 

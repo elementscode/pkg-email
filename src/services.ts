@@ -17,6 +17,8 @@ import {
   SuppressionReason,
   UnsubscribeScope,
   VENDOR,
+  hasControlCharacter,
+  isMailbox,
   normalizeAddress,
 } from "./models";
 import { linkFor, mailFor } from "./outgoing";
@@ -400,15 +402,18 @@ export function listMessages(filter: MessageFilter = {}): MessagePage {
 }
 
 function validate(message: OutgoingMessage): void {
-  if (normalizeAddress(message.to) === "" || !normalizeAddress(message.to).includes("@")) {
+  // `to` is text, never a list: Elements' email() sends to every address
+  // of an array, and reads a string with a comma as several addresses.
+  if (typeof message.to !== "string" || message.to.trim() === "" || !message.to.includes("@")) {
     throw new ValidationError("@elements/email: a message needs one address in `to`.");
   }
 
-  if (/[\s,;<>]/.test(normalizeAddress(message.to))) {
+  // The trimmed address is checked, which is the one recorded and sent.
+  if (!isMailbox(normalizeAddress(message.to))) {
     throw new ValidationError("@elements/email: `to` is one address with no name. Send once for each person.");
   }
 
-  if (message.subject.trim() === "" || /[\r\n]/.test(message.subject)) {
+  if (typeof message.subject !== "string" || message.subject.trim() === "" || hasControlCharacter(message.subject)) {
     throw new ValidationError("@elements/email: a message needs a subject on one line.");
   }
 
