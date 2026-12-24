@@ -77,10 +77,10 @@ function sender(data: UnsubscribeData): string {
    happened otherwise. */
 function heading(data: UnsubscribeData): string {
   if (!data.valid) {
-    return "This link does not work";
+    return "This Link Does Not Work";
   }
 
-  return data.subscribed ? data.title : "You are unsubscribed";
+  return data.subscribed ? data.title : "You Are Unsubscribed";
 }
 
 /**

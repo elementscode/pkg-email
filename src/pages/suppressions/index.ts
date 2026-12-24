@@ -1,5 +1,6 @@
 import { Request, Response } from "@elements/app";
 import { authorize, may } from "../../configure";
+import { clockZone } from "../../format";
 import { EmailAction, Suppression } from "../../models";
 import { PAGE_SIZE, listSuppressions } from "../../services";
 
@@ -21,6 +22,9 @@ export interface SuppressionsData {
   page: number;
   pages: number;
   pageSize: number;
+
+  /** The time zone the page writes its times in: the server's. Left out, the times are in UTC. */
+  timeZone?: string;
 }
 
 /* One value of a query parameter that may be given more than once. */
@@ -42,9 +46,10 @@ export default function load(req: Request, res: Response): SuppressionsData {
   const found = listSuppressions({ page: Number(one(query.page)) || 1 });
 
   return {
-    title: "Suppressions",
+    title: "Suppressed Addresses",
     canManage: may(EmailAction.ManageSuppressions),
     pageSize: PAGE_SIZE,
+    timeZone: clockZone(),
     ...found,
   };
 }

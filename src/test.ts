@@ -1414,7 +1414,7 @@ test("email", () => {
 
       const data = loadSuppressions(request(), response());
 
-      equal(data.title, "Suppressions");
+      equal(data.title, "Suppressed Addresses");
       equal(data.canManage, false);
       equal(data.suppressions.map((each) => each.address), ["ada@example.com"]);
       equal(data.total, 1);
@@ -1471,7 +1471,7 @@ test("email", () => {
 
       const page = words(new UnsubscribePage({ data }).toHtml());
 
-      equal(page.includes("You are unsubscribed"), true);
+      equal(page.includes("You Are Unsubscribed"), true);
       equal(page.includes("Subscribe again"), true);
     });
 
@@ -1507,7 +1507,7 @@ test("email", () => {
       equal(data.address, "");
       equal(res.statusCode, 404);
       equal(isSubscribed("ada@example.com", "newsletter"), true);
-      equal(words(new UnsubscribePage({ data }).toHtml()).includes("This link does not work"), true);
+      equal(words(new UnsubscribePage({ data }).toHtml()).includes("This Link Does Not Work"), true);
     });
 
     test("the unsubscribe page needs no authorize hook", () => {

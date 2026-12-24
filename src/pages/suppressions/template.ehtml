@@ -200,7 +200,7 @@ function look(reason: SuppressionReason): "danger" | "warning" | "neutral" {
               <TableCell>
                 <Badge variant={look(suppression.reason)}>{reasonName(suppression.reason)}</Badge>
               </TableCell>
-              <TableCell>{minute(suppression.suppressedAt)}</TableCell>
+              <TableCell>{minute(suppression.suppressedAt, data.timeZone)}</TableCell>
               <TableCell e:if={data.canManage} align="end">
                 <Button variant="outline" size="sm" class="email-suppressions-remove"
                         data-email-suppression-remove={suppression.id}

@@ -80,6 +80,17 @@ function reachedAt(message: Message): Date | null {
   }
 }
 
+/* Whether a message reached its state in a later minute than it was
+   created in. A message sent in the minute it was created has that time
+   once, under Created. */
+function reachedLater(message: Message, timeZone: string | undefined): boolean {
+  if (message.status === MessageStatus.Queued) {
+    return false;
+  }
+
+  return minute(reachedAt(message), timeZone) !== minute(message.createdAt, timeZone);
+}
+
 function count(total: number): string {
   return total === 1 ? "1 message" : `${total} messages`;
 }
@@ -126,13 +137,13 @@ function count(total: number): string {
           type="search"
           name="q"
           value={pending.address}
-          placeholder="name@example.com"
-          aria-label="Address"
+          placeholder="Search by address"
+          aria-label="Search by address"
         />
 
         <NativeSelect name="status" value={pending.status} options={STATUSES} aria-label="State" />
 
-        <Button slot="actions" type="submit" variant="outline">Filter</Button>
+        <Button type="submit" variant="outline">Filter</Button>
       </ToolbarForm>
 
       <Table label="Messages">
@@ -148,14 +159,14 @@ function count(total: number): string {
           </thead>
           <tbody>
             <tr e:for={message of data.messages} e:key={(each) => each.id}>
-              <TableCell>{minute(message.createdAt)}</TableCell>
+              <TableCell>{minute(message.createdAt, data.timeZone)}</TableCell>
               <TableCell>{message.address}</TableCell>
               <TableCell wrap>{message.subject}</TableCell>
               <TableCell>{kindOf(message)}</TableCell>
               <TableCell wrap>
                 <Badge variant={statusLook(message.status)}>{statusName(message.status)}</Badge>
-                <span e:if={message.status !== MessageStatus.Queued} class="email-messages-detail">
-                  {minute(reachedAt(message))}
+                <span e:if={reachedLater(message, data.timeZone)} class="email-messages-detail">
+                  {minute(reachedAt(message), data.timeZone)}
                 </span>
                 <span e:if={message.error !== null} class="email-messages-detail">{message.error}</span>
               </TableCell>
