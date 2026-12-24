@@ -114,6 +114,7 @@ export default function route(req: Request, res: Response) {
 ```
 
 ```ehtml app/pages/email/messages/template.ehtml
+import "#app/shared/styles/page.css";
 import type { MessagesData } from "@elements/email/pages/messages";
 import { Messages } from "@elements/email/pages/messages/template";
 
