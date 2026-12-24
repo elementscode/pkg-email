@@ -149,7 +149,7 @@ test("one mailbox for each address", () => {
     equal(result.outcome, SendOutcome.Sent);
     equal(sent, ["one"]);
     equal(mail.to, "ada@mailboxtest.example");
-    equal(mail.from, "\"ExampleBcc: x@evil.test Co y@evil.test\" <hello@example.com>");
+    equal(mail.from, "\"ExampleBcc: xevil.test Co yevil.test\" <hello@example.com>");
   });
 
   test("configure refuses a fromAddress or a replyTo that is not one mailbox, and keeps the options before it", async () => {

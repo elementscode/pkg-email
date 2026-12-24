@@ -33,8 +33,9 @@ function fromHeader(): string | undefined {
   }
 
   // The name is written between quotes with no quote, backslash, angle
-  // bracket or control character, so the header has one name and one address.
-  return `"${fromName.replace(/["\\<>\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "")}" <${fromAddress}>`;
+  // bracket, at sign or control character, so the header has one name and
+  // one address, and the name holds no address of its own.
+  return `"${fromName.replace(/["\\<>@\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "")}" <${fromAddress}>`;
 }
 
 /**
