@@ -46,7 +46,7 @@ function sentMessage(): string {
     ) values (
       ${ADDRESS},
       'Reset your password',
-      ${MessageKind.Transactional}::email.messageKind,
+      ${MessageKind.Transactional},
       ${KEY},
       now()
     )

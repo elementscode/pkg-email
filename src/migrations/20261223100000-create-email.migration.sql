@@ -10,83 +10,6 @@
 
 create schema if not exists email;
 
--- Why a message is sent.
---
---   transactional  an answer to something the person did: a password reset,
---                  a receipt. It is sent whatever the person has unsubscribed from.
---   marketing      everything else. It carries an unsubscribe link and is
---                  not sent to an address that has unsubscribed.
-do $$
-begin
-  create type email.messageKind as enum ('transactional', 'marketing');
-exception
-  when duplicate_object then null;
-end;
-$$;
-
--- The states of a message.
---
---   queued         it is recorded and a job will send it
---   sent           Elements took it to send. With the app's email.live false,
---                  Elements wrote it to the server log in place of sending it.
---   delivered      the recipient's mail server accepted it
---   bounced        the recipient's mail server refused it
---   complained     the recipient marked it as spam
---   failed         the mail service refused it or could not be reached
---   suppressed     it was not sent, because the address is on the suppression list
---   unsubscribed   it was not sent, because the address has unsubscribed
-do $$
-begin
-  create type email.messageStatus as enum (
-    'queued',
-    'sent',
-    'delivered',
-    'bounced',
-    'complained',
-    'failed',
-    'suppressed',
-    'unsubscribed'
-  );
-exception
-  when duplicate_object then null;
-end;
-$$;
-
--- The kinds of bounce, in this package's own words.
---
---   permanent     the address does not exist or refuses all mail
---   transient     the mailbox is full or the server was busy
---   undetermined  the mail service could not tell
-do $$
-begin
-  create type email.bounceKind as enum ('permanent', 'transient', 'undetermined');
-exception
-  when duplicate_object then null;
-end;
-$$;
-
--- Why an address is on the suppression list.
---
---   bounce     a message to it bounced permanently
---   complaint  the recipient marked a message as spam
---   manual     a person or the app added it
-do $$
-begin
-  create type email.suppressionReason as enum ('bounce', 'complaint', 'manual');
-exception
-  when duplicate_object then null;
-end;
-$$;
-
--- Whether an address takes marketing mail.
-do $$
-begin
-  create type email.subscriptionStatus as enum ('subscribed', 'unsubscribed');
-exception
-  when duplicate_object then null;
-end;
-$$;
-
 create or replace function email.touchUpdatedAt()
 returns trigger
 language plpgsql
@@ -111,7 +34,18 @@ create table if not exists email.messages (
   -- belongs to another package. null for a message to no user.
   userId uuid,
   subject text not null check (subject <> ''),
-  kind email.messageKind not null,
+
+  -- Why a message is sent.
+  --
+  --   transactional  an answer to something the person did: a password reset,
+  --                  a receipt. It is sent whatever the person has unsubscribed from.
+  --   marketing      everything else. It carries an unsubscribe link and is
+  --                  not sent to an address that has unsubscribed.
+  --
+  -- The list is the values of MessageKind in src/models.ts.
+  kind text not null constraint messagesKindCheck check (
+    kind in ('transactional', 'marketing')
+  ),
 
   -- A short key the sender defines, such as 'newsletter'. null for none.
   topic text check (topic <> ''),
@@ -134,21 +68,44 @@ create table if not exists email.messages (
   -- before sentAt, because the mail service can accept a message and reject
   -- it afterwards: the message then has both times and it failed. A send
   -- that succeeds after a failure sets failedAt to null.
-  status email.messageStatus not null generated always as (
+  --
+  --   queued         it is recorded and a job will send it
+  --   sent           Elements took it to send. With the app's email.live false,
+  --                  Elements wrote it to the server log in place of sending it.
+  --   delivered      the recipient's mail server accepted it
+  --   bounced        the recipient's mail server refused it
+  --   complained     the recipient marked it as spam
+  --   failed         the mail service refused it or could not be reached
+  --   suppressed     it was not sent, because the address is on the suppression list
+  --   unsubscribed   it was not sent, because the address has unsubscribed
+  --
+  -- The list is the values of MessageStatus in src/models.ts.
+  status text not null generated always as (
     case
-      when complainedAt is not null then 'complained'::email.messageStatus
-      when bouncedAt is not null then 'bounced'::email.messageStatus
-      when deliveredAt is not null then 'delivered'::email.messageStatus
-      when failedAt is not null then 'failed'::email.messageStatus
-      when sentAt is not null then 'sent'::email.messageStatus
-      when suppressedAt is not null then 'suppressed'::email.messageStatus
-      when unsubscribedAt is not null then 'unsubscribed'::email.messageStatus
-      else 'queued'::email.messageStatus
+      when complainedAt is not null then 'complained'
+      when bouncedAt is not null then 'bounced'
+      when deliveredAt is not null then 'delivered'
+      when failedAt is not null then 'failed'
+      when sentAt is not null then 'sent'
+      when suppressedAt is not null then 'suppressed'
+      when unsubscribedAt is not null then 'unsubscribed'
+      else 'queued'
     end
-  ) stored,
+  ) stored constraint messagesStatusCheck check (
+    status in ('queued', 'sent', 'delivered', 'bounced', 'complained', 'failed', 'suppressed', 'unsubscribed')
+  ),
 
-  -- null unless the message bounced.
-  bounceKind email.bounceKind,
+  -- The kind of bounce, in this package's own words. null unless the
+  -- message bounced.
+  --
+  --   permanent     the address does not exist or refuses all mail
+  --   transient     the mailbox is full or the server was busy
+  --   undetermined  the mail service could not tell
+  --
+  -- The list is the values of BounceKind in src/models.ts.
+  bounceKind text constraint messagesBounceKindCheck check (
+    bounceKind in ('permanent', 'transient', 'undetermined')
+  ),
 
   -- What the mail service or the recipient's server said when the message
   -- failed or bounced. null when nothing was said.
@@ -166,14 +123,14 @@ create table if not exists email.messages (
 alter table email.messages
   alter column status set expression as (
     case
-      when complainedAt is not null then 'complained'::email.messageStatus
-      when bouncedAt is not null then 'bounced'::email.messageStatus
-      when deliveredAt is not null then 'delivered'::email.messageStatus
-      when failedAt is not null then 'failed'::email.messageStatus
-      when sentAt is not null then 'sent'::email.messageStatus
-      when suppressedAt is not null then 'suppressed'::email.messageStatus
-      when unsubscribedAt is not null then 'unsubscribed'::email.messageStatus
-      else 'queued'::email.messageStatus
+      when complainedAt is not null then 'complained'
+      when bouncedAt is not null then 'bounced'
+      when deliveredAt is not null then 'delivered'
+      when failedAt is not null then 'failed'
+      when sentAt is not null then 'sent'
+      when suppressedAt is not null then 'suppressed'
+      when unsubscribedAt is not null then 'unsubscribed'
+      else 'queued'
     end
   );
 
@@ -221,7 +178,17 @@ create table if not exists email.suppressions (
   createdAt timestamptz not null default now(),
   updatedAt timestamptz not null default now(),
   address text not null check (address <> '' and address = lower(address)),
-  reason email.suppressionReason not null,
+
+  -- Why an address is on the suppression list.
+  --
+  --   bounce     a message to it bounced permanently
+  --   complaint  the recipient marked a message as spam
+  --   manual     a person or the app added it
+  --
+  -- The list is the values of SuppressionReason in src/models.ts.
+  reason text not null constraint suppressionsReasonCheck check (
+    reason in ('bounce', 'complaint', 'manual')
+  ),
 
   -- The message whose bounce or complaint added the address. null for an
   -- address added by hand, or when the message is not in this database.
@@ -258,7 +225,12 @@ create table if not exists email.subscriptions (
   updatedAt timestamptz not null default now(),
   address text not null check (address <> '' and address = lower(address)),
   topic text check (topic <> ''),
-  status email.subscriptionStatus not null,
+
+  -- Whether an address takes marketing mail. The list is the values of
+  -- SubscriptionStatus in src/models.ts.
+  status text not null constraint subscriptionsStatusCheck check (
+    status in ('subscribed', 'unsubscribed')
+  ),
 
   -- When the address last changed its answer.
   changedAt timestamptz not null default now()

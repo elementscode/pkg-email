@@ -11,7 +11,11 @@ export enum EmailAction {
   ManageSuppressions,
 }
 
-/** Why a message is sent. */
+/**
+ * Why a message is sent. The values are the ones the check constraint
+ * messagesKindCheck allows in email.messages.kind, and a test compares the
+ * two lists.
+ */
 export enum MessageKind {
   /** An answer to something the person did, such as a password reset. */
   Transactional = "transactional",
@@ -20,7 +24,11 @@ export enum MessageKind {
   Marketing = "marketing",
 }
 
-/** The states of a message. The labels are those of email.messageStatus. */
+/**
+ * The states of a message. The values are the ones the check constraint
+ * messagesStatusCheck allows in email.messages.status, and a test compares
+ * the two lists.
+ */
 export enum MessageStatus {
   Queued = "queued",
   Sent = "sent",
@@ -32,21 +40,33 @@ export enum MessageStatus {
   Unsubscribed = "unsubscribed",
 }
 
-/** The kinds of bounce. Only a permanent bounce suppresses the address. */
+/**
+ * The kinds of bounce. Only a permanent bounce suppresses the address. The
+ * values are the ones the check constraint messagesBounceKindCheck allows
+ * in email.messages.bounceKind, and a test compares the two lists.
+ */
 export enum BounceKind {
   Permanent = "permanent",
   Transient = "transient",
   Undetermined = "undetermined",
 }
 
-/** Why an address is on the suppression list. */
+/**
+ * Why an address is on the suppression list. The values are the ones the
+ * check constraint suppressionsReasonCheck allows in
+ * email.suppressions.reason, and a test compares the two lists.
+ */
 export enum SuppressionReason {
   Bounce = "bounce",
   Complaint = "complaint",
   Manual = "manual",
 }
 
-/** Whether an address takes marketing mail. */
+/**
+ * Whether an address takes marketing mail. The values are the ones the
+ * check constraint subscriptionsStatusCheck allows in
+ * email.subscriptions.status, and a test compares the two lists.
+ */
 export enum SubscriptionStatus {
   Subscribed = "subscribed",
   Unsubscribed = "unsubscribed",

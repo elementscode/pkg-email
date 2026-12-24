@@ -119,7 +119,7 @@ export function suppress(
         messageId
       ) values (
         ${normal},
-        ${reason}::email.suppressionReason,
+        ${reason},
         ${messageId}
       )
       on conflict (address) do nothing
@@ -231,7 +231,7 @@ export function isSubscribed(address: string, topic: string | null = null): bool
     select 1
     from email.subscriptions
     where address = ${normalizeAddress(address)}
-      and status = ${SubscriptionStatus.Unsubscribed}::email.subscriptionStatus
+      and status = ${SubscriptionStatus.Unsubscribed}
       and (
         topic is null
         or topic = ${topic}
@@ -255,7 +255,7 @@ function setSubscription(address: string, topic: string | null, status: Subscrip
       ) values (
         ${normal},
         null,
-        ${status}::email.subscriptionStatus
+        ${status}
       )
       on conflict (address) where topic is null do update
       set
@@ -276,7 +276,7 @@ function setSubscription(address: string, topic: string | null, status: Subscrip
     ) values (
       ${normal},
       ${topic},
-      ${status}::email.subscriptionStatus
+      ${status}
     )
     on conflict (address, topic) where topic is not null do update
     set
@@ -314,11 +314,11 @@ export function resubscribe(scope: UnsubscribeScope): Subscription {
       db.query`
         update email.subscriptions
         set
-          status = ${SubscriptionStatus.Subscribed}::email.subscriptionStatus,
+          status = ${SubscriptionStatus.Subscribed},
           changedAt = now()
         where address = ${normalizeAddress(scope.address)}
           and topic is null
-          and status = ${SubscriptionStatus.Unsubscribed}::email.subscriptionStatus
+          and status = ${SubscriptionStatus.Unsubscribed}
       `;
     }
 
@@ -373,8 +373,8 @@ export function listMessages(filter: MessageFilter = {}): MessagePage {
     from email.messages
     where address like ${text}
       and (
-        ${status}::email.messageStatus is null
-        or status = ${status}::email.messageStatus
+        ${status}::text is null
+        or status = ${status}
       )
   `.firstOrThrow("count returned no row").count;
 
@@ -386,8 +386,8 @@ export function listMessages(filter: MessageFilter = {}): MessagePage {
     from email.messages
     where address like ${text}
       and (
-        ${status}::email.messageStatus is null
-        or status = ${status}::email.messageStatus
+        ${status}::text is null
+        or status = ${status}
       )
     order by
       createdAt desc,
@@ -518,7 +518,7 @@ function claim(message: OutgoingMessage): { row: Message; mine: boolean } {
       ${normalizeAddress(message.to)},
       ${message.userId ?? null},
       ${message.subject.trim()},
-      ${message.kind}::email.messageKind,
+      ${message.kind},
       ${message.topic ?? null},
       ${message.idempotencyKey}
     )
@@ -670,7 +670,7 @@ export function recordBounced(
     update email.messages
     set
       bouncedAt = ${at},
-      bounceKind = ${kind}::email.bounceKind,
+      bounceKind = ${kind},
       error = ${error}
     where id = ${messageId}
       and bouncedAt is null
