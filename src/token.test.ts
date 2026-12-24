@@ -1,4 +1,5 @@
 import { test, equal } from "@elements/app";
+import { createHmac } from "#crypto";
 import { NoSigningSecretError, configure } from "./configure";
 import { readToken, signToken } from "./token";
 
@@ -91,6 +92,24 @@ test("token", () => {
     equal(await errorOf(() => configure({ signingSecret: "" })) instanceof NoSigningSecretError, true);
     equal(signToken(scope), token);
     equal(readToken(token), scope);
+  });
+
+  test("a signing secret of only spaces is refused like none, and a token signed with an empty key is not read", async () => {
+    configure({ signingSecret: "secret-one" });
+
+    const scope = { address: "ada@example.com", topic: null };
+    const payload = Buffer.from(JSON.stringify({ a: scope.address, t: scope.topic }), "utf8").toString("base64url");
+
+    for (const signingSecret of ["", "   ", null, undefined]) {
+      const forged = `${payload}.${createHmac("sha256", signingSecret ?? "").update(payload).digest("base64url")}`;
+
+      equal(await errorOf(() => configure({ signingSecret })) instanceof NoSigningSecretError, true);
+      equal(readToken(forged), null);
+      equal(readToken(`${payload}.`), null);
+      equal(readToken(""), null);
+    }
+
+    equal(readToken(signToken(scope)), scope);
   });
 
   test("a token is one segment of a path: it reads back from a link an app made with it", () => {

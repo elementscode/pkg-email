@@ -1,6 +1,7 @@
 import { test, equal } from "@elements/app";
 import { createSign, generateKeyPairSync } from "#crypto";
 import { configure } from "./configure";
+import { WebhookOutcome, receiveNotification } from "./events";
 import {
   SnsMessage,
   confirmSubscription,
@@ -226,6 +227,21 @@ test("sns", () => {
 
     equal(await verifySnsMessage(sign(notification())), false);
     equal(fetched.length, 0);
+  });
+
+  test("an empty topic, and one of only spaces, refuse every message, also one that names that topic", async () => {
+    for (const topic of ["", "   "]) {
+      const fetched = setUp(topic);
+
+      equal(await verifySnsMessage(sign(notification())), false);
+      equal(await verifySnsMessage(sign(notification({ TopicArn: topic }))), false);
+      equal(await receiveNotification(JSON.stringify(sign(notification({ TopicArn: topic })))), WebhookOutcome.Refused);
+      equal(fetched.length, 0);
+    }
+
+    setUp();
+
+    equal(await receiveNotification(JSON.stringify(sign(notification({ Type: "UnsubscribeConfirmation" })))), WebhookOutcome.Ignored);
   });
 
   test("confirmSubscription fetches a SubscribeURL at Amazon SNS in the topic's region", async () => {
