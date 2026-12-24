@@ -64,6 +64,14 @@ const NOT_ONE_MAILBOX: Record<string, unknown> = {
   "nothing before the at sign": "@x.test",
   "nothing after the at sign": "a@",
   "255 characters": `${"a".repeat(248)}@x.test`,
+  // Seven texts isEmailAddress of @elements/app answers true for.
+  "the app's: a name": "Ada <a@x.test>",
+  "the app's: two addresses with a space": "a@x.test b@evil.test",
+  "the app's: a null character at the end": "a@x.test\u0000",
+  "the app's: two at signs together": "a@@x.test",
+  "the app's: nothing before the at sign": "@x.test",
+  "the app's: nothing after the at sign": "a@",
+  "the app's: a comment before the at sign": "a(b@evil.test)@x.test",
   "nothing": "",
   "no value": undefined,
 };
