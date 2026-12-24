@@ -23,7 +23,7 @@ the `email` section.
 
 ```jsoc config.jsoc
 mail: {
-  signingSecret: env("EMAIL_SIGNING_SECRET", ""),
+  signingSecret: env!("EMAIL_SIGNING_SECRET"),
 },
 ```
 
@@ -31,9 +31,9 @@ mail: {
 EMAIL_SIGNING_SECRET=development-only-email-signing-secret
 ```
 
-`signingSecret` signs the token of every unsubscribe link. `configure` throws
-`NoSigningSecretError` without one, in development too. Every other key has
-a working default: see Configuration.
+`signingSecret` signs the token of every unsubscribe link. A deploy must set
+`EMAIL_SIGNING_SECRET`, to a long random value, or the build fails. Every
+other key has a working default: see Configuration.
 
 ### Setup
 
