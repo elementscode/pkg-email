@@ -3,8 +3,11 @@
 /* Rules go in the templates layer, so an app's overrides layer restyles
    them without editing the package. Only @elements/ui tokens are used. */
 @layer templates {
+  /* One narrow column in the middle of the page. */
   .email-unsubscribe {
+    width: 100%;
     max-width: 32rem;
+    margin-inline: auto;
   }
 
   .email-unsubscribe-address {
