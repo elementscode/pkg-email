@@ -1,11 +1,12 @@
 # @elements/email
 
-A layout template for every email of an app, a suppression list of addresses
-no mail is sent to, a record of who has unsubscribed from which marketing
-mail, and a webhook that records the deliveries, bounces and complaints
-Amazon SES reports. The app sends each email template with this package's
-`send`, which checks the suppression list and the unsubscribes and then
-calls Elements' `email()`.
+A log of each email an app sent, a layout template for emails, a
+suppression list of addresses no mail is sent to, unsubscribe links for
+marketing mail, and a webhook that records the deliveries, bounces and
+complaints Amazon SES reports. Install this package when your app needs one
+of these. Elements' own `email()` sends a message, such as a password reset,
+with no package. With this package the app calls `send`, which
+checks the suppression list and the unsubscribes, then calls `email()`.
 
 ## Integration
 
@@ -45,11 +46,11 @@ email.configure(config.mail, {
 });
 ```
 
-`authorize` is required. This one lets every visitor open the package's
-pages. With `@elements/auth` it is `() => auth.currentUser() !== undefined`.
+`authorize` is required. This one allows anyone. With
+`@elements/auth` it is `() => auth.currentUser() !== undefined`.
 
-An email is a template of the app with the `@email` build tag. It puts its
-content inside the package's `<Layout>`, and the app sends it with `send`.
+An email is a template of the app with the `@email` build tag and its
+content inside the package's `<Layout>`.
 
 ```ehtml app/emails/welcome/index.ehtml
 import "#app/shared/styles/email.css";
@@ -148,9 +149,9 @@ the router is mounted with one line:
 
 A package that has an email to send calls a hook of its own, such as
 `onResetRequested` of `@elements/auth-password`, and the app's function for
-that hook calls `send`. The app's `@email` template `ResetEmail` has the
-attributes `layout`, `data` and `url`, and holds `<Layout data={layout}>`
-around that package's body template, `<ResetBody {data} {url} />`.
+that hook calls `send`. The app's `@email` template `ResetEmail` takes
+`layout`, `data` and `url`, and holds `<Layout data={layout}>` around that
+package's `<ResetBody {data} {url} />`.
 
 ```ts app/shared/reset.ts
 import { getAppUrl } from "@elements/app";
@@ -253,7 +254,7 @@ empty). The unsubscribe link of a marketing message is drawn under the
 
 `email()` is called only for `Sent`. When `email()` throws, `send` records
 the message as `failed` and throws the error again. A second `send` with
-the same key then tries again. `send` schedules no retry.
+the same key tries again: `send` schedules no retry.
 
 `send` calls `email()` before it returns, so a message sent inside a
 `db.tx()` that rolls back afterwards has gone out. To send only after a
