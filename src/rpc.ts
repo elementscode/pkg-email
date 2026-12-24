@@ -1,9 +1,12 @@
-import { ValidationError } from "@elements/app";
+import { NotFoundError, ValidationError } from "@elements/app";
 import { authorize } from "./configure";
 import { EMAIL_ADDRESS_MAX_LENGTH, isEmailAddress } from "./address";
 import { EmailAction, Subscription, Suppression, SuppressionReason, normalizeAddress } from "./models";
 import { resubscribe, suppress, unsubscribe, unsuppress } from "./services";
 import { readToken } from "./token";
+
+/* The id of a suppression as Postgres returns it: a UUID in lowercase with its four dashes. */
+const SUPPRESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * Takes an address off the suppression list. The suppressions page calls
@@ -12,6 +15,13 @@ import { readToken } from "./token";
  * @rpc
  */
 export function removeSuppression(id: string): Suppression {
+  // Any other value names no row, and is refused before the hook is asked:
+  // Postgres would read an id in capitals, or a list holding one id, as
+  // that row's id.
+  if (typeof id !== "string" || !SUPPRESSION_ID.test(id)) {
+    throw new NotFoundError("The address is not on the suppression list.");
+  }
+
   authorize(EmailAction.ManageSuppressions);
 
   return unsuppress(id);
