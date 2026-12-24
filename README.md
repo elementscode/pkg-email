@@ -1,12 +1,13 @@
 # @elements/email
 
 A log of each email an app sent, a layout template for emails, a
-suppression list of addresses no mail is sent to, unsubscribe links for
-marketing mail, and a webhook that records the deliveries, bounces and
-complaints Amazon SES reports. Install this package when your app needs one
-of these. Elements' own `email()` sends a message, such as a password reset,
-with no package. With this package the app calls `send`, which
+suppression list of the addresses the app has stopped mailing, unsubscribe
+links for marketing mail, and a webhook that records the deliveries, bounces
+and complaints Amazon SES reports. Elements' own `email()` sends a message,
+such as a password reset. With this package the app calls `send`, which
 checks the suppression list and the unsubscribes, then calls `email()`.
+
+Its page: https://elements.dev/packages/@elements/email
 
 ## Integration
 
