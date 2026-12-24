@@ -3,6 +3,9 @@
   description: "Email for an app. It logs each message, provides a layout template, adds unsubscribe links to marketing mail, and stops mail to addresses that bounced or complained.",
   keywords: ["mail", "spam", "deliverability", "opt out", "marketing email", "sending", "password reset email", "notifications"],
   version: "0.1.0",
+  engines: {
+    elements: ">=0.39.0-0",
+  },
 
   package: {
     peerDependencies: {
