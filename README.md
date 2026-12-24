@@ -49,7 +49,7 @@ email.configure(config.mail, {
 
 This `authorize` lets every visitor open the messages page and the
 suppressions page. An app with `@elements/auth` returns `true` only for a
-signed-in user: `authorize: () => auth.currentUser() !== null`.
+signed-in user: `authorize: () => auth.currentUser() !== undefined`.
 
 An email is a template of the app with the `@email` build tag. The template
 puts its content inside the package's `<Layout>`, and the app sends it with
@@ -159,60 +159,103 @@ one line:
 ### Hooks
 
 `authorize` is the one hook an app must pass. A package that has an email to
-send reports it through a hook of its own, and the app's function for that
-hook calls `send`. With `@elements/auth-password` installed, that hook is
-`onResetRequested(data)`. The app's function sends a template with
-`<ResetBody {data} {url} />` of `@elements/auth-password/emails/reset/template`
-inside `<Layout>`, to `data.to`, with `data.subject`, `data.userId` and the
-key `password-reset:${data.resetId}`.
+send reports it through a hook of its own, such as `onResetRequested` of
+`@elements/auth-password` or `sendInvoice` of `@elements/accounting-invoices`,
+and the app's function for that hook calls `send`. The app's `@email`
+template has the attributes `layout`, `data` and `url`, and its `<body>`
+holds `<Layout data={layout}>` around that package's body template, such as
+`<ResetBody {data} {url} />`.
+
+```ts app/shared/reset.ts
+import { getAppUrl } from "@elements/app";
+import type { ResetEmailData } from "@elements/auth-password/models";
+import * as email from "@elements/email";
+import { MessageKind } from "@elements/email/models";
+import ResetEmail from "#app/emails/reset";
+
+/** @server */
+export function sendReset(data: ResetEmailData): void {
+  const url = `${getAppUrl()}/account/reset/${data.token}`;
+
+  email.send({
+    to: data.to,
+    subject: data.subject,
+    body: new ResetEmail({ layout: email.layoutData(), data, url }),
+    kind: MessageKind.Transactional,
+    userId: data.userId,
+    idempotencyKey: `password-reset:${data.resetId}`,
+  });
+}
+```
+
+The app passes it as `authPassword.configure({}, { onResetRequested: sendReset })`.
 
 The services scaffold shows this package in a full app:
 `apps/services/setup/packages.ts` and
 `apps/services/app/pages/email/messages/template.ehtml`.
 
-## Tables
+## Exports
 
-The tables are in the `email` Postgres schema. Each has `id`, `createdAt` and
-`updatedAt`.
+Exported from `@elements/email`. Each has the `@server` build tag unless it is
+marked `@rpc`.
 
-| Table | Columns |
+| Function | What it does |
 |---|---|
-| `email.messages` | `address`, `userId` (`uuid`, null for none, the id of the app's user, no foreign key), `subject`, `kind` (`email.messageKind`), `topic` (null for none), `idempotencyKey` (unique), `sentAt`, `deliveredAt`, `bouncedAt`, `complainedAt`, `failedAt`, `suppressedAt`, `unsubscribedAt`, `status` (`email.messageStatus`, generated), `bounceKind` (`email.bounceKind`, null unless bounced), `error`, `vendor`, `vendorId`. |
-| `email.suppressions` | `address` (unique), `reason` (`email.suppressionReason`), `messageId` (the message whose bounce or complaint added the address, `on delete set null`), `suppressedAt`. |
-| `email.subscriptions` | `address`, `topic` (null for all marketing mail), `status` (`email.subscriptionStatus`), `changedAt`. One row for each address and topic, and one for each address with a null topic. |
+| `configure(opts?, hooks?): void` | Sets the options and hooks. |
+| `send(message: OutgoingMessage): SendResult` | Checks the suppression list and the unsubscribes, calls Elements' `email()`, and records the message. Emails has the fields of `OutgoingMessage` and of the `{ outcome, message }` it returns. It sends over the SMTP settings of the app's `email` section and not through an Amazon API, and it schedules no retry of a message that failed. |
+| `layoutData(unsubscribeUrl?: string \| null): LayoutData` | What `<Layout>` is passed as `data`: the `brandName`, `logoUrl`, `logoWidth`, `accentColor` and `postalAddress` options with `unsubscribeUrl`. The app passes the answer on and builds none of it. With an unsubscribe link, the layout's footer has that link. |
+| `findMessage(id)`, `findMessageByKey(idempotencyKey)` | One message, or null. |
+| `listMessages(filter?): MessagePage` | One page of the log, as `{ messages, total, page, pages }`. The filter is `{ status?, address?, page? }`. |
+| `isSuppressed(address): boolean`, `findSuppression(address)` | Whether an address is on the suppression list, and its row. |
+| `suppress(address, reason?, messageId?)` | Adds an address. Returns the row and whether it was added now. |
+| `unsuppress(id): Suppression` | Removes a suppression by deleting its row, and returns the row. |
+| `listSuppressions(filter?): SuppressionPage` | One page of the list, the latest first, with the count of all that match. The filter has `address` and `page`. |
+| `isSubscribed(address, topic?): boolean` | Whether marketing mail of the topic may be sent to the address. |
+| `unsubscribe({ address, topic }): Subscription` | Unsubscribes from a topic, or from all marketing mail with a null topic. |
+| `resubscribe({ address, topic }): Subscription` | Subscribes again. With a topic, the answer for all marketing mail is set to subscribed too. |
+| `signToken({ address, topic }): string`, `readToken(token)` | The signed token of an unsubscribe link, and the address and topic of a token (null when it is not valid). |
+| `receiveNotification(body): WebhookOutcome` | What the webhook route calls with the request's bytes. |
+| `verifySnsMessage(message): boolean` | Whether Amazon SNS signed a message for the configured topic. |
+| `handleEvent(event): void` | Records one verified Amazon SES event. |
+| `addSuppression(address): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. |
+| `removeSuppression(id): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. |
+| `unsubscribeWithToken(token, all?): Subscription` | `@rpc`. The token is the permission. |
+| `resubscribeWithToken(token): Subscription` | `@rpc`. The token is the permission. |
 
-- The body of a message is not stored.
-- `createdAt` of a message is the time `send` was called for it. Each other
-  time is null until the message reaches that state.
-- Postgres computes `status` from the times. A message has the first state in
-  this list that it has a time for: `complained`, `bounced`, `delivered`,
-  `failed`, `sent`, `suppressed`, `unsubscribed`, and `queued` when it has
-  none. `failed` is before `sent` because Amazon SES can accept a message and
-  reject it afterwards.
-- Every address is stored trimmed and in lower case. A topic is lower case
-  letters, digits and dashes, such as `newsletter`. Check constraints refuse
-  any other form of either.
-- `vendor` is `ses` and `vendorId` is the id Amazon SES gave the message. Both
-  are null until the first notification about the message arrives.
-- Removing a suppression deletes its row.
-- An address with no row in `email.subscriptions` has never unsubscribed.
+## Hooks
 
-## Enums
-
-Each Postgres enum has a TypeScript enum with the same labels, exported from
-`@elements/email` and `@elements/email/models`.
-
-| Postgres type | TypeScript enum | Labels |
+| Hook | Type | When it is called |
 |---|---|---|
-| `email.messageKind` | `MessageKind` | `transactional`, `marketing` |
-| `email.messageStatus` | `MessageStatus` | `queued`, `sent`, `delivered`, `bounced`, `complained`, `failed`, `suppressed`, `unsubscribed` |
-| `email.bounceKind` | `BounceKind` | `permanent`, `transient`, `undetermined` |
-| `email.suppressionReason` | `SuppressionReason` | `bounce`, `complaint`, `manual` |
-| `email.subscriptionStatus` | `SubscriptionStatus` | `subscribed`, `unsubscribed` |
+| `authorize` | `(action: EmailAction) => boolean \| Promise<boolean>` | Before the messages page or the suppressions page loads and before a function that changes the suppression list runs. Only `true` allows the action. With no hook, the `ForbiddenError` has a message that says to pass one. An error the hook throws is thrown unchanged. |
+| `onBounced` | `(event: BounceEvent) => unknown` | The first time a bounce of a message is reported. `event` has `address`, `kind`, `message` (null for a message this database does not hold) and `suppressed`. |
+| `onComplained` | `(event: ComplaintEvent) => unknown` | The first time a recipient marks a message as spam. `event` has `address` and `message`. |
+| `fetch` | `(url: string) => Promise<string>` | In place of the global `fetch` for Amazon's signing certificate and the address that confirms a subscription. A test passes one. |
 
-`SendOutcome` (`sent`, `duplicate`, `suppressed`, `unsubscribed`) is what
-`send` returns and is not stored. `sent` means Elements' `email()` returned
-for the message with no error.
+The package adds a bounced or complaining address to the suppression list
+itself, so an app passes `onBounced` and `onComplained` only to keep its own
+record. Both run inside the `db.tx()` that records the event. A hook that
+throws rolls back the record and the suppression, the webhook answers 500,
+and Amazon SNS sends the notification again.
+
+## Pages
+
+| Folder | Tag | Data type | What `load` checks |
+|---|---|---|---|
+| `pages/messages` | `<Messages>` | `MessagesData` | `EmailAction.ReadLog`. Reads `status`, `q` and `page` from the query. |
+| `pages/suppressions` | `<Suppressions>` | `SuppressionsData` | `EmailAction.ReadLog`. `canManage` is whether `ManageSuppressions` is allowed. |
+| `pages/unsubscribe` | `<Unsubscribe>` | `UnsubscribeData` | The signed token in `req.params.token`. No session. |
+
+- The messages page and the suppressions page list 50 rows to a page, the
+  latest first. The messages page filters by state and by a part of the
+  address (`?status=sent&q=ada&page=2`).
+- The menu entry of the suppressions page in the services scaffold is
+  "Suppressed Addresses" with the icon `at-sign`. The unsubscribe page has no
+  menu entry.
+- The unsubscribe page is routed for every method. A GET shows the address
+  and the topic with an Unsubscribe button, and changes nothing, because mail
+  scanners open the links of a message. A POST unsubscribes the address: a
+  mail program posts to the link when its own unsubscribe button is pressed.
+  A link whose token is not valid is answered 404.
 
 ## Configuration
 
@@ -235,79 +278,6 @@ the app's `email` section.
 | `postalAddress` | `string \| null` | `null` | The company's postal address, shown in the footer of the layout. |
 | `topics` | `Record<string, string>` | `{}` | The name the unsubscribe page shows for each topic key. A topic with no name is shown by its key. |
 
-## Hooks
-
-| Hook | Type | When it is called |
-|---|---|---|
-| `authorize` | `(action: EmailAction) => boolean \| Promise<boolean>` | Before the messages page or the suppressions page loads and before a function that changes the suppression list runs. Only `true` allows the action. With no hook, the `ForbiddenError` has a message that says to pass one. An error the hook throws is thrown unchanged. |
-| `onBounced` | `(event: BounceEvent) => unknown` | The first time a bounce of a message is reported. `event` has `address`, `kind`, `message` (null for a message this database does not hold) and `suppressed`. |
-| `onComplained` | `(event: ComplaintEvent) => unknown` | The first time a recipient marks a message as spam. `event` has `address` and `message`. |
-| `fetch` | `(url: string) => Promise<string>` | In place of the global `fetch` for Amazon's signing certificate and the address that confirms a subscription. A test passes one. |
-
-The package adds a bounced or complaining address to the suppression list
-itself, so an app passes `onBounced` and `onComplained` only to keep its own
-record. Both run inside the `db.tx()` that records the event. A hook that
-throws rolls back the record and the suppression, the webhook answers 500,
-and Amazon SNS sends the notification again.
-
-## Permissions
-
-| `EmailAction` | Functions that pass it |
-|---|---|
-| `ReadLog` | The `load` of the messages page and of the suppressions page. |
-| `ManageSuppressions` | `addSuppression` and `removeSuppression`. |
-
-The unsubscribe page and its two functions call no `authorize`. The signed
-token in the link is the permission.
-
-## Exports
-
-Exported from `@elements/email`. Each has the `@server` build tag unless it is
-marked `@rpc`.
-
-| Function | What it does |
-|---|---|
-| `configure(opts?, hooks?): void` | Sets the options and hooks. |
-| `send(message): SendResult` | Checks the suppression list and the unsubscribes, calls Elements' `email()`, and records the message. |
-| `layoutData(unsubscribeUrl?: string \| null): LayoutData` | What `<Layout>` is passed as `data`. With an unsubscribe link, the layout's footer has that link. |
-| `findMessage(id)`, `findMessageByKey(idempotencyKey)` | One message, or null. |
-| `listMessages(filter?): MessagePage` | One page of the log, with the count of all that match. |
-| `isSuppressed(address): boolean`, `findSuppression(address)` | Whether an address is on the suppression list, and its row. |
-| `suppress(address, reason?, messageId?)` | Adds an address. Returns the row and whether it was added now. |
-| `unsuppress(id): Suppression` | Removes a suppression by deleting its row, and returns the row. |
-| `listSuppressions(filter?): SuppressionPage` | One page of the list, the latest first, with the count of all that match. The filter has `address` and `page`. |
-| `isSubscribed(address, topic?): boolean` | Whether marketing mail of the topic may be sent to the address. |
-| `unsubscribe({ address, topic }): Subscription` | Unsubscribes from a topic, or from all marketing mail with a null topic. |
-| `resubscribe({ address, topic }): Subscription` | Subscribes again. With a topic, the answer for all marketing mail is set to subscribed too. |
-| `signToken({ address, topic }): string`, `readToken(token)` | The signed token of an unsubscribe link, and the address and topic of a token (null when it is not valid). |
-| `receiveNotification(body): WebhookOutcome` | What the webhook route calls with the request's bytes. |
-| `verifySnsMessage(message): boolean` | Whether Amazon SNS signed a message for the configured topic. |
-| `handleEvent(event): void` | Records one verified Amazon SES event. |
-| `addSuppression(address): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. |
-| `removeSuppression(id): Suppression` | `@rpc`. `EmailAction.ManageSuppressions`. |
-| `unsubscribeWithToken(token, all?): Subscription` | `@rpc`. The token is the permission. |
-| `resubscribeWithToken(token): Subscription` | `@rpc`. The token is the permission. |
-
-## Pages
-
-| Folder | Tag | Data type | What `load` checks |
-|---|---|---|---|
-| `pages/messages` | `<Messages>` | `MessagesData` | `EmailAction.ReadLog`. Reads `status`, `q` and `page` from the query. |
-| `pages/suppressions` | `<Suppressions>` | `SuppressionsData` | `EmailAction.ReadLog`. `canManage` is whether `ManageSuppressions` is allowed. |
-| `pages/unsubscribe` | `<Unsubscribe>` | `UnsubscribeData` | The signed token in `req.params.token`. No session. |
-
-- The messages page and the suppressions page list 50 rows to a page, the
-  latest first. The messages page filters by state and by a part of the
-  address (`?status=sent&q=ada&page=2`).
-- The menu entry of the suppressions page in the services scaffold is
-  "Suppressed Addresses" with the icon `at-sign`. The unsubscribe page has no
-  menu entry.
-- The unsubscribe page is routed for every method. A GET shows the address
-  and the topic with an Unsubscribe button, and changes nothing, because mail
-  scanners open the links of a message. A POST unsubscribes the address: a
-  mail program posts to the link when its own unsubscribe button is pressed.
-  A link whose token is not valid is answered 404.
-
 ## Emails
 
 `<Layout>` is exported from `@elements/email/emails/layout/template`. It is
@@ -323,8 +293,13 @@ values.
 The unsubscribe link of a marketing message is drawn under the `footer` slot,
 so an app that fills the slot keeps the link.
 
-`send` takes these fields and returns `{ outcome, message }`, where `message`
-is the row.
+`send` takes an `OutgoingMessage` with these fields and returns
+`{ outcome, message }`, where `message` is the row. In development the
+`config.jsoc` of a new app sets `email.live` to `false`: Elements sends no
+email and writes each one to the log of the job worker, which
+`elements logs -service job` prints, and `send` records the message as
+`sent`. The delivery, bounce and complaint times come from Amazon SES alone.
+With another SMTP provider `send` works and those times stay null.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -443,6 +418,60 @@ more steps in the AWS console, in the same AWS region:
 
 Amazon's test addresses check each event: `success@simulator.amazonses.com`,
 `bounce@simulator.amazonses.com` and `complaint@simulator.amazonses.com`.
+
+## Permissions
+
+| `EmailAction` | Functions that pass it |
+|---|---|
+| `ReadLog` | The `load` of the messages page and of the suppressions page. |
+| `ManageSuppressions` | `addSuppression` and `removeSuppression`. |
+
+The unsubscribe page and its two functions call no `authorize`. The signed
+token in the link is the permission.
+
+## Tables
+
+The tables are in the `email` Postgres schema. Each has `id`, `createdAt` and
+`updatedAt`.
+
+| Table | Columns |
+|---|---|
+| `email.messages` | `address`, `userId` (`uuid`, null for none, the id of the app's user, no foreign key), `subject`, `kind` (`email.messageKind`), `topic` (null for none), `idempotencyKey` (unique), `sentAt`, `deliveredAt`, `bouncedAt`, `complainedAt`, `failedAt`, `suppressedAt`, `unsubscribedAt`, `status` (`email.messageStatus`, generated), `bounceKind` (`email.bounceKind`, null unless bounced), `error`, `vendor`, `vendorId`. |
+| `email.suppressions` | `address` (unique), `reason` (`email.suppressionReason`), `messageId` (the message whose bounce or complaint added the address, `on delete set null`), `suppressedAt`. |
+| `email.subscriptions` | `address`, `topic` (null for all marketing mail), `status` (`email.subscriptionStatus`), `changedAt`. One row for each address and topic, and one for each address with a null topic. |
+
+- The body of a message is not stored.
+- `createdAt` of a message is the time `send` was called for it. Each other
+  time is null until the message reaches that state.
+- Postgres computes `status` from the times. A message has the first state in
+  this list that it has a time for: `complained`, `bounced`, `delivered`,
+  `failed`, `sent`, `suppressed`, `unsubscribed`, and `queued` when it has
+  none. `failed` is before `sent` because Amazon SES can accept a message and
+  reject it afterwards.
+- Every address is stored trimmed and in lower case. A topic is lower case
+  letters, digits and dashes, such as `newsletter`. Check constraints refuse
+  any other form of either.
+- `vendor` is `ses` and `vendorId` is the id Amazon SES gave the message. Both
+  are null until the first notification about the message arrives.
+- Removing a suppression deletes its row.
+- An address with no row in `email.subscriptions` has never unsubscribed.
+
+## Enums
+
+Each Postgres enum has a TypeScript enum with the same labels, exported from
+`@elements/email` and `@elements/email/models`.
+
+| Postgres type | TypeScript enum | Labels |
+|---|---|---|
+| `email.messageKind` | `MessageKind` | `transactional`, `marketing` |
+| `email.messageStatus` | `MessageStatus` | `queued`, `sent`, `delivered`, `bounced`, `complained`, `failed`, `suppressed`, `unsubscribed` |
+| `email.bounceKind` | `BounceKind` | `permanent`, `transient`, `undetermined` |
+| `email.suppressionReason` | `SuppressionReason` | `bounce`, `complaint`, `manual` |
+| `email.subscriptionStatus` | `SubscriptionStatus` | `subscribed`, `unsubscribed` |
+
+`SendOutcome` (`sent`, `duplicate`, `suppressed`, `unsubscribed`) is what
+`send` returns and is not stored. `sent` means Elements' `email()` returned
+for the message with no error.
 
 ## Tests
 
