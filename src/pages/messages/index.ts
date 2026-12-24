@@ -54,7 +54,7 @@ export default function load(req: Request, res: Response): MessagesData {
   });
 
   return {
-    title: "Messages",
+    title: "Sent Email",
     status: status ?? "",
     address,
     pageSize: PAGE_SIZE,

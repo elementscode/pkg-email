@@ -1350,7 +1350,7 @@ test("email", () => {
       const sentOnly = loadMessages(request({ query: { status: "sent", q: " example " } }), response());
       const unknown = loadMessages(request({ query: { status: "nonsense", page: "x" } }), response());
 
-      equal(all.title, "Messages");
+      equal(all.title, "Sent Email");
       equal(all.total, 2);
       equal(all.status, "");
       equal(sentOnly.status, MessageStatus.Sent);

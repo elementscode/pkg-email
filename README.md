@@ -154,7 +154,7 @@ one line:
 
 | Path | Label | Icon |
 |---|---|---|
-| `/email/messages` | Email Log | `mail` |
+| `/email/messages` | Sent Email | `mail` |
 
 ### Hooks
 
