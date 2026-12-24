@@ -4,10 +4,9 @@ import { MessageKind, SendOutcome } from "./models";
 import NewsletterEmail from "./testing/sample";
 
 /*
- * The README's example of the onBounced and onComplained hooks, which no
- * reference app passes yet. The configure call below is the call the README
- * prints, with an authorize hook that allows everything in place of the
- * app's own, so the build type checks it, and the test runs it.
+ * A configure call with the onBounced and onComplained hooks, which no
+ * scaffold passes yet, as the README's hooks table types them. The build
+ * type checks the call, and the test runs it.
  */
 
 const config = {
