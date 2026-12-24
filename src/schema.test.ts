@@ -124,6 +124,84 @@ test("email schema", () => {
     `);
   });
 
+  test("a notification row is one for each vendor and id: another vendor, and another id, each add a row", () => {
+    const vendorId = `schema-${crypto.randomUUID()}`;
+
+    const write = (vendor: string, id: string): void => {
+      db.query`
+        insert into email.notifications (
+          vendor,
+          vendorId
+        ) values (
+          ${vendor},
+          ${id}
+        )
+      `;
+    };
+
+    write("ses", vendorId);
+    write("other", vendorId);
+    write("ses", `${vendorId}-2`);
+
+    const stored = (): number => {
+      return db.query<{ total: number }>`
+        select count(*)::int as total
+        from email.notifications
+        where vendorId like ${`${vendorId}%`}
+      `.firstOrThrow().total;
+    };
+
+    equal(stored(), 3);
+  });
+
+  test("the database refuses a second notification row for one vendor and one id", () => {
+    const vendorId = `schema-${crypto.randomUUID()}`;
+
+    db.query`
+      insert into email.notifications (
+        vendor,
+        vendorId
+      ) values (
+        'ses',
+        ${vendorId}
+      )
+    `;
+
+    const error = throws(() => db.query`
+      insert into email.notifications (
+        vendor,
+        vendorId
+      ) values (
+        'ses',
+        ${vendorId}
+      )
+    `);
+
+    equal(String(error?.message).includes("notifications_vendor"), true);
+  });
+
+  test("a notification row with an empty vendor or an empty id is refused", () => {
+    throws(() => db.query`
+      insert into email.notifications (
+        vendor,
+        vendorId
+      ) values (
+        '',
+        'schema-empty-vendor'
+      )
+    `);
+
+    throws(() => db.query`
+      insert into email.notifications (
+        vendor,
+        vendorId
+      ) values (
+        'ses',
+        ''
+      )
+    `);
+  });
+
   test("a subscription status outside the list is refused", () => {
     throws(() => db.query`
       insert into email.subscriptions (
