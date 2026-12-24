@@ -1,6 +1,6 @@
 {
   name: "@elements/email",
-  description: "Transactional email for an app, and the suppression list and unsubscribe links a newsletter needs: a layout template, a record of each message, and a webhook for Amazon SES bounces and complaints.",
+  description: "Email for an app. It logs each message, provides a layout template, adds unsubscribe links to marketing mail, and stops mail to addresses that bounced or complained.",
   keywords: ["mail", "spam", "deliverability", "opt out", "marketing email", "sending", "password reset email", "notifications"],
   version: "0.1.0",
 
