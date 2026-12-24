@@ -40,15 +40,29 @@ other key has a working default: see Configuration.
 
 ```ts setup/packages.ts
 import config from "#config";
+import * as auth from "@elements/auth";
 import * as email from "@elements/email";
+import { EmailAction } from "@elements/email/models";
 
 email.configure(config.mail, {
-  authorize: () => true,
+  authorize: (action) => {
+    switch (action) {
+      case EmailAction.ReadLog:
+      case EmailAction.ManageSuppressions:
+        auth.requireRoles(["owner"]);
+
+        return true;
+
+      default:
+        return false;
+    }
+  },
 });
 ```
 
-`authorize` is required. This one allows anyone. With
-`@elements/auth` it is `() => auth.currentUser() !== undefined`.
+`authorize` is required. This one allows both actions to a signed-in user
+whose row in `auth.users` has the `owner` role. The package refuses a person
+who is not signed in before it asks the hook.
 
 An email is a template of the app with the `@email` build tag and its
 content inside the package's `<Layout>`.
@@ -185,7 +199,7 @@ The optional hooks of this package are `onBounced`, `onComplained` and
 
 | Hook | Type | When it is called |
 |---|---|---|
-| `authorize` | `(action: EmailAction) => boolean \| Promise<boolean>` | Before the messages page or the suppressions page loads and before an `@rpc` function changes the suppression list. Only `true` allows the action. No hook is a `ForbiddenError`. An error the hook throws is thrown unchanged. |
+| `authorize` | `(action: EmailAction) => boolean \| Promise<boolean>` | Before the messages page or the suppressions page loads and before an `@rpc` function changes the suppression list. Only `true` allows the action. No hook is a `ForbiddenError`, and so is a person who is not signed in, for whom the hook is not asked. An error the hook throws is thrown unchanged. |
 | `onBounced` | `(event: BounceEvent) => unknown` | The first time a bounce of a message is reported. `event` has `address`, `kind`, `message` (null for a message this database does not hold) and `suppressed`. |
 | `onComplained` | `(event: ComplaintEvent) => unknown` | The first time a recipient marks a message as spam. `event` has `address` and `message`. |
 | `fetch` | `(url: string) => Promise<string>` | In place of the global `fetch` for Amazon's signing certificate and the address that confirms a subscription. A test passes one. |

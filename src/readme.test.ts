@@ -1,6 +1,7 @@
-import { equal, getAppUrl, test } from "@elements/app";
+import { ForbiddenError, Request, Response, equal, getAppUrl, session, test } from "@elements/app";
 import * as email from "./index";
-import { MessageKind, SendOutcome } from "./models";
+import { EmailAction, MessageKind, SendOutcome } from "./models";
+import loadMessages from "./pages/messages";
 import NewsletterEmail from "./testing/sample";
 
 /*
@@ -16,9 +17,34 @@ const config = {
   },
 };
 
+/* The roles of each user id, in place of the app's users table, and the one
+   function of @elements/auth the README's hook calls. */
+const ROLES = new Map<string, string[]>();
+
+const auth = {
+  requireRoles(roles: string[]): void {
+    const held = ROLES.get(session.userId()) ?? [];
+
+    if (!roles.every((role) => held.includes(role))) {
+      throw new ForbiddenError();
+    }
+  },
+};
+
 function configureAsTheReadmeDoes(): void {
   email.configure(config.mail, {
-    authorize: () => true,
+    authorize: (action) => {
+      switch (action) {
+        case EmailAction.ReadLog:
+        case EmailAction.ManageSuppressions:
+          auth.requireRoles(["owner"]);
+
+          return true;
+
+        default:
+          return false;
+      }
+    },
 
     onBounced: (event) => {
       if (event.suppressed) {
@@ -73,6 +99,38 @@ test("the readme's examples", () => {
     configureAsTheReadmeDoes();
 
     equal(email.layoutData().brandName, "Services");
+  });
+
+  test("the setup example's authorize allows an owner and refuses a user with another role, a user with none and nobody", async () => {
+    configureAsTheReadmeDoes();
+
+    const owner = crypto.randomUUID();
+    const staff = crypto.randomUUID();
+    const req = { params: {}, query: {} } as unknown as Request;
+
+    ROLES.set(owner, ["owner"]);
+    ROLES.set(staff, ["staff"]);
+
+    async function refused(call: () => unknown): Promise<boolean> {
+      try {
+        await call();
+      } catch (error) {
+        return error instanceof ForbiddenError;
+      }
+
+      return false;
+    }
+
+    equal(await refused(() => loadMessages(req, {} as Response)), true);
+
+    for (const [userId, want] of [[owner, false], [staff, true], [crypto.randomUUID(), true]] as const) {
+      session.login(userId);
+
+      equal(await refused(() => loadMessages(req, {} as Response)), want);
+      equal(await refused(() => email.addSuppression("not an address")), want);
+
+      session.logout();
+    }
   });
 
   test("a marketing message is sent once for one key", () => {
