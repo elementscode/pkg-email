@@ -190,9 +190,9 @@ export function sendReset(data: ResetEmailData): void {
 
 The app passes it as `authPassword.configure({}, { onResetRequested: sendReset })`.
 
-The services scaffold shows this package in a full app:
-`apps/services/setup/packages.ts` and
-`apps/services/app/pages/email/messages/template.ehtml`.
+`elements scaffold show services` describes the services scaffold, which uses
+this package in `setup/packages.ts` and
+`app/pages/email/messages/template.ehtml`.
 
 ## Exports
 
