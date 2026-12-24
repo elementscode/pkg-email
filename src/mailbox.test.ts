@@ -1,6 +1,8 @@
 import { ValidationError, equal, session, test } from "@elements/app";
 import { configure } from "./configure";
-import { MessageKind, OutgoingMessage, SendOutcome, isMailbox } from "./models";
+import { isEmailAddress } from "./address";
+import * as email from "./index";
+import { MessageKind, OutgoingMessage, SendOutcome } from "./models";
 import { mailFor } from "./outgoing";
 import { addSuppression } from "./rpc";
 import { findMessageByKey, isSuppressed, send } from "./services";
@@ -69,14 +71,35 @@ const NOT_ONE_MAILBOX: Record<string, unknown> = {
 /* The tests are nested in one block so they run one after another: they
    share the options that configure() sets. */
 test("one mailbox for each address", () => {
-  test("isMailbox accepts one address of at most 254 characters and refuses every other text", () => {
-    equal(isMailbox("ada@example.com"), true);
-    equal(isMailbox("ada.lovelace+news@mail.example.co.uk"), true);
-    equal(isMailbox(`${"a".repeat(247)}@x.test`), true);
+  test("the package's one check accepts one address of at most 254 characters and refuses every other text", () => {
+    equal(isEmailAddress("ada@example.com"), true);
+    equal(isEmailAddress("ada.lovelace+news@mail.example.co.uk"), true);
+    equal(isEmailAddress(`${"a".repeat(247)}@x.test`), true);
 
     for (const [why, text] of Object.entries(NOT_ONE_MAILBOX)) {
-      equal([why, isMailbox(text)], [why, false]);
+      equal([why, isEmailAddress(text)], [why, false]);
     }
+
+    equal("isEmailAddress" in email, false, "the check is the package's own and is not exported");
+  });
+
+  test("text of 200,000 characters is refused by its length, by the check, by send and by addSuppression", async () => {
+    const hostile = "a@" + ".".repeat(200000) + "@";
+    const started = Date.now();
+
+    configure(OPTIONS, { authorize: () => true });
+    session.login("0193e4a0-0000-7000-8000-00000000c002");
+
+    equal(isEmailAddress(hostile), false);
+    equal(await invalid(() => send(message("hostile", { to: hostile }))), true);
+    equal(await invalid(() => addSuppression(hostile)), true);
+
+    equal(
+      await invalid(() => send(message("link", { kind: MessageKind.Marketing, unsubscribeUrl: `https://${hostile}` }))),
+      true,
+    );
+
+    equal(Date.now() - started < 1000, true);
   });
 
   test("send refuses a `to` that is not one mailbox, records nothing and sends nothing", async () => {
@@ -136,17 +159,24 @@ test("one mailbox for each address", () => {
     equal(mailFor("id", message("kept", {})).from, "\"Example Co\" <hello@example.com>");
   });
 
-  test("a marketing message's unsubscribe link has no angle bracket", async () => {
+  test("a marketing message's unsubscribe link has no angle bracket and no comma", async () => {
     configure(OPTIONS);
     sent = [];
 
-    const refused = message("link", {
-      kind: MessageKind.Marketing,
-      unsubscribeUrl: "https://app.example/u/token>,<mailto:x@evil.test",
-    });
+    const links = [
+      "https://app.example/u/token>,<mailto:x@evil.test",
+      "https://app.example/u/token>",
+      "https://app.example/u/<token",
+      "https://app.example/u/token,https://evil.test/u",
+    ];
 
-    equal(await invalid(() => send(refused)), true);
-    equal(findMessageByKey(refused.idempotencyKey), null);
+    for (const unsubscribeUrl of links) {
+      const refused = message("link", { kind: MessageKind.Marketing, unsubscribeUrl });
+
+      equal([unsubscribeUrl, await invalid(() => send(refused))], [unsubscribeUrl, true]);
+      equal(findMessageByKey(refused.idempotencyKey), null);
+    }
+
     equal(sent, []);
   });
 

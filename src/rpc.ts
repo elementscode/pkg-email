@@ -1,6 +1,7 @@
 import { ValidationError } from "@elements/app";
 import { authorize } from "./configure";
-import { EmailAction, Subscription, Suppression, SuppressionReason, isMailbox, normalizeAddress } from "./models";
+import { EMAIL_ADDRESS_MAX_LENGTH, isEmailAddress } from "./address";
+import { EmailAction, Subscription, Suppression, SuppressionReason, normalizeAddress } from "./models";
 import { resubscribe, suppress, unsubscribe, unsuppress } from "./services";
 import { readToken } from "./token";
 
@@ -25,7 +26,12 @@ export function removeSuppression(id: string): Suppression {
 export function addSuppression(address: string): Suppression {
   authorize(EmailAction.ManageSuppressions);
 
-  if (typeof address !== "string" || !isMailbox(normalizeAddress(address))) {
+  // The length is checked before the text is trimmed or read.
+  if (
+    typeof address !== "string" ||
+    address.length > EMAIL_ADDRESS_MAX_LENGTH ||
+    !isEmailAddress(normalizeAddress(address))
+  ) {
     throw new ValidationError("Enter an email address.");
   }
 

@@ -17,10 +17,9 @@ import {
   SuppressionReason,
   UnsubscribeScope,
   VENDOR,
-  hasControlCharacter,
-  isMailbox,
   normalizeAddress,
 } from "./models";
+import { EMAIL_ADDRESS_MAX_LENGTH, hasControlCharacter, isEmailAddress } from "./address";
 import { linkFor, mailFor } from "./outgoing";
 
 /* The columns of each table that its model holds, in one place so every
@@ -408,8 +407,9 @@ function validate(message: OutgoingMessage): void {
     throw new ValidationError("@elements/email: a message needs one address in `to`.");
   }
 
-  // The trimmed address is checked, which is the one recorded and sent.
-  if (!isMailbox(normalizeAddress(message.to))) {
+  // The length is checked before the text is trimmed. The trimmed address
+  // is then checked, which is the one recorded and sent.
+  if (message.to.length > EMAIL_ADDRESS_MAX_LENGTH || !isEmailAddress(normalizeAddress(message.to))) {
     throw new ValidationError("@elements/email: `to` is one address with no name. Send once for each person.");
   }
 

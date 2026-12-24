@@ -1,9 +1,13 @@
 import { ValidationError } from "@elements/app";
 import { emailOptions } from "./configure";
-import { LayoutData, MessageKind, OutgoingMessage, hasControlCharacter, normalizeAddress } from "./models";
+import { hasControlCharacter } from "./address";
+import { LayoutData, MessageKind, OutgoingMessage, normalizeAddress } from "./models";
 
 /** The name of the Amazon SES message tag that holds the id of a message's row. */
 export const MESSAGE_TAG = "emailMessageId";
+
+/* The most characters an unsubscribe link has. */
+const LINK_MAX_LENGTH = 2000;
 
 /** What `send` passes to Elements' `email()` for one message. */
 export interface Mail {
@@ -49,8 +53,9 @@ export function linkFor(message: Pick<OutgoingMessage, "kind" | "unsubscribeUrl"
 
   const link = (message.unsubscribeUrl ?? "").trim();
 
-  // The link is written between angle brackets in a header, so it has none.
-  if (!/^https?:\/\/[^\s<>]+$/.test(link) || hasControlCharacter(link)) {
+  // The link is written between angle brackets in the List-Unsubscribe
+  // header, whose entries a comma separates, so it has none of the three.
+  if (link.length > LINK_MAX_LENGTH || !/^https?:\/\/[^\s<>,]+$/.test(link) || hasControlCharacter(link)) {
     throw new ValidationError(
       "@elements/email: a marketing message needs an unsubscribeUrl, the whole address of the app's unsubscribe page with the token of signToken().",
     );
