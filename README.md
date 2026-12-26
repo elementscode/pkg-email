@@ -1,3 +1,5 @@
+![The sent email page: each email the app sent, with its recipient, subject, kind and state, such as delivered or bounced.](.github/email.png)
+
 # @elements/email
 
 A log of each email an app sent, a layout template for emails, a
@@ -7,7 +9,13 @@ and complaints Amazon SES reports. Elements' own `email()` sends a message,
 such as a password reset. With this package the app calls `send`, which
 checks the suppression list and the unsubscribes, then calls `email()`.
 
-Its page: https://elements.dev/packages/@elements/email
+Install [Elements](https://elements.dev), then add this package to your app:
+
+```bash Terminal
+elements install @elements/email
+```
+
+Or tell your agent to add `@elements/email` to your app.
 
 ## Integration
 
